@@ -275,6 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.choices["run"]
     run.add_argument("--schema", type=Path, help="a schema file: adds the rows stage, which fills its tables")
     run.add_argument(
+        "--text",
+        action="store_true",
+        help="with --schema: read a paper whose tables gave no row for the records its running text states",
+    )
+    run.add_argument(
         "--schema-only",
         action="store_true",
         help="with --schema: run only the rows stage and the stages it reads (archive, structure)",
@@ -391,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write("".join(f"{s}\n" for s in ids))
         return 0
     if args.schema:
-        stages.append(RowsStage(args.schema, figures=args.figures))
+        stages.append(RowsStage(args.schema, figures=args.figures, text=args.text))
         if args.start == "rows" or args.schema_only:
             # a run of the rows stage alone needs only the stages it reads, and theirs
             needed = {"rows"}

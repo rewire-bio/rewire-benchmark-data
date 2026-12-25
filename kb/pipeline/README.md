@@ -206,7 +206,7 @@ uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
 
 | It writes under `--out` | |
 |---|---|
-| `<schema name>.sqlite` | a table per table of the schema, `entity` and `entity_name` (each distinct name once, with the papers that print it), `source` (the file and place each value was read from) and `paper` |
+| `<schema name>.sqlite` | a table per table of the schema (each field as printed; a `number` field also as `<field>_number` and, after a plus-minus sign, `<field>_spread`), `entity` and `entity_name` (each distinct name once, with the papers that print it), `source` (the file and place each value was read from) and `paper` |
 | `rows/` | the same rows as one JSONL file per paper |
 | `report.md` | per paper: collected or why not, tables found, tables that held records, rows, rows lacking a required field; then each failure with its reason |
 | `collect/`, `objects/`, `works.jsonl`, `root/` | the files fetched and the stored stage outputs, which `pipeline serve --root <out>/root` serves |
@@ -223,8 +223,13 @@ efficiency, voltage, current density and fill factor as printed and the absorber
 text for six papers. Run with no schema, it wrote 104 rows under a schema the reader proposed (one table
 of device performance with twelve fields).
 
-What it does not do yet: read values printed only in the text or in a figure (a paper with no table
-gives no rows, and the report says so), or fetch a paper that is not open access.
+A paper whose tables give no row is read for the records its running text states (`--text` on
+`pipeline run`, always on here; `kb/pipeline/agent/prose.py`). Such a record is taken only when every
+number of it is printed in the passage it names. Eight open-access papers on the same topic that print
+no table gave no rows without it and 36 with it.
+
+What it does not do yet: read the text of a paper whose tables already gave rows, read a value only
+drawn in a figure, read supplements, or fetch a paper that is not open access.
 
 ## Rows of a schema file (`--schema`)
 

@@ -153,7 +153,7 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
         return made
 
     monkeypatch.setattr(cli, "default", stages)
-    monkeypatch.setattr(cli, "RowsStage", lambda path, figures=False: Fake("rows", ("structure",)))
+    monkeypatch.setattr(cli, "RowsStage", lambda path, figures=False, text=False: Fake("rows", ("structure",)))
     works = tmp_path / "works.jsonl"
     works.write_text(make_work("doi:10.1/a").model_dump_json() + "\n")
     run = ["run", "--works", str(works), "--all", "--schema", "s.json", "--schema-only", "--root", str(tmp_path / "r")]
