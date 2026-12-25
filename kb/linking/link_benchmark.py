@@ -198,7 +198,8 @@ def other_place(cell: dict, locator: str) -> bool:
     printed twice. The result's locator names a sheet or a data file; the gold cell is in another
     sheet, another file, or the text. Or the locator names a table or figure by its number, and
     the cell's own sheet, figure or caption names a different one ("Supplementary Table 2" for a
-    cell of the sheet "Figure 3"). A paper does print one measurement in two places, under the
+    cell of the sheet "Figure 3"), and the gold gives the cell no metric concept: with one, a
+    result of another measure is already kept off the cell. A paper does print one measurement in two places, under the
     same row and column names, and that cell is kept: the locator must hold one of the cell's row
     labels and one of its column headings. An equal number under other names is chance."""
     at = cell.get("locator") or {}
@@ -209,7 +210,10 @@ def other_place(cell: dict, locator: str) -> bool:
     apart = apart or (bool(files) and Path(at.get("file") or "").name not in files)
     there = numbered(locator)
     here = numbered(" ; ".join(str(x) for x in (at.get("sheet"), at.get("figure_id"), cell.get("caption")) if x))
-    apart = apart or (bool(there) and bool(here) and not there & here)
+    # a repeat in another table or figure often shortens a heading, so there the names are asked
+    # for only where the gold gives the cell no measure to hold the result to
+    unmeasured = not (cell.get("semantic") or {}).get("metric_concept")
+    apart = apart or (unmeasured and bool(there) and bool(here) and not there & here)
     if not apart:
         return False
     said = squash(locator)
