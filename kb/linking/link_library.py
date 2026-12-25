@@ -2,11 +2,15 @@
 
     fuzzy   RapidFuzz: each label against every known name of the slot, by edit similarity
     dense   fastembed (a sentence embedding model): each label against every known name, by cosine
+    glinker GLinker (entity linking built on GLiNER): the labels read as one text against the
+            slot's entities, each with its other names
 
-Both link a slot to the entity of the closest name another paper supplies, when it is close
-enough; the cut-offs were chosen on the dev set. Neither library is a requirement of the package:
+fuzzy and dense link a slot to the entity of the closest name another paper supplies, when it is
+close enough; the cut-offs were chosen on the dev set. glinker links to the best-scored entity
+another paper supplies a name for. Neither library is a requirement of the package:
 they are imported when the matcher is asked for.
 """
+
 from __future__ import annotations
 
 import sys
@@ -14,8 +18,8 @@ from functools import cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from link_catalogue import SLOT_KINDS, Catalogue  # noqa: E402
-from link_store import norm  # noqa: E402
+from link_catalogue import SLOT_KINDS, Catalogue
+from link_store import norm
 
 FUZZY_CUT = 90.0
 DENSE_CUT = 0.90
@@ -97,4 +101,60 @@ def dense(item: dict, catalogue: Catalogue, cut: float = DENSE_CUT) -> dict:
     return out
 
 
-MATCHERS = {"fuzzy": fuzzy, "dense": dense}
+GLINKER_MODEL = "knowledgator/gliner-linker-base-v1.0"
+GLINKER_CUT = 0.5
+_linkers: dict[tuple[int, str], tuple] = {}
+
+
+def linker(catalogue: Catalogue, slot: str) -> tuple:
+    """One GLinker pipeline over a slot's entities, with the papers that supply each entity a name."""
+    at = (id(catalogue), slot)
+    if at not in _linkers:
+        from glinker import ProcessorFactory
+
+        names: dict[str, set[str]] = {}
+        papers: dict[str, set[str]] = {}
+        for key, entities in catalogue.names[slot].items():
+            for entity, supplied in entities.items():
+                names.setdefault(entity, set()).add(key)
+                papers.setdefault(entity, set()).update(supplied)
+        entities = [
+            {
+                "entity_id": e,
+                "label": catalogue.name_of.get(e) or min(names[e]),
+                "aliases": sorted(names[e]),
+                "entity_type": slot,
+            }
+            for e in sorted(names)
+        ]
+        made = ProcessorFactory.create_simple(model_name=GLINKER_MODEL, threshold=GLINKER_CUT, entities=entities)
+        _linkers[at] = (made, papers, {})
+    return _linkers[at]
+
+
+def flat(found) -> list:
+    """The linked mentions of a result, whether it holds one list or one list for each text."""
+    out = []
+    for one in found or []:
+        out += flat(one) if isinstance(one, (list, tuple)) else [one]
+    return out
+
+
+def glinker(item: dict, catalogue: Catalogue) -> dict:
+    text = "; ".join(x for x in item["labels"] if x.strip())
+    out = {}
+    for slot in SLOT_KINDS:
+        made, papers, seen = linker(catalogue, slot)
+        if text and text not in seen:
+            result = made.execute({"texts": [text]}).get("l0_result")
+            seen[text] = [
+                (float(m.linked_entity.score), str(m.linked_entity.entity_id))
+                for m in flat(getattr(result, "entities", None))
+                if getattr(m, "linked_entity", None)
+            ]
+        scored = [(score, e) for score, e in seen.get(text, []) if papers.get(e, set()) - {item["paper"]}]
+        out[slot] = max(scored)[1] if scored else None
+    return out
+
+
+MATCHERS = {"fuzzy": fuzzy, "dense": dense, "glinker": glinker}
