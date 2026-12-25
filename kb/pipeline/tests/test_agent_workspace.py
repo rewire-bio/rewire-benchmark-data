@@ -151,6 +151,65 @@ def test_a_table_no_label_names_is_asked_as_a_whole(tmp_path: Path) -> None:
     assert "Caption: Few-shot  results" in whole and "AUROC" not in whole.split("Labels:")[1]
 
 
+def test_a_table_with_a_metric_to_each_heading_is_asked_heading_by_heading(tmp_path: Path, monkeypatch) -> None:
+    caption = "Scores of the 7B models."
+    mmlu = {"id": "b1", "paper": "p1", "labels": ["ModelA", "MMLU"], "caption": caption}
+    gsm = {"id": "b2", "paper": "p1", "labels": ["ModelA", "GSM8K"], "caption": caption}
+    shots = {"id": "b3", "paper": "p1", "labels": ["ModelA", "5"], "caption": caption}
+    table, first, second = metric.whole(mmlu), metric.under(mmlu), metric.under(gsm)
+    assert first == 'the numbers under "MMLU" in the table captioned "Scores of the 7B models."'
+    # a number, a statistic or a table with no caption has no such question
+    assert not metric.under(shots) and not metric.under({**mmlu, "labels": ["ModelA", "p"]})
+    assert not metric.under({**mmlu, "caption": ""}) and not metric.under({**mmlu, "labels": []})
+    asked: list[list[list[str]]] = []
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: "accuracy" if label == first else None for batch in batches for label in batch}
+
+    named = metric.nearest_first([mmlu, gsm, shots], ask_all, lambda heading: True)
+    # the table as a whole first; it has no one metric, so each heading of it, in one session
+    assert asked[-2:] == [[[table]], [[first, second]]]
+    assert named[first] == "accuracy" and named[second] is None
+    # a table past a session's worth of headings: the rest are asked only when the first ones had an answer
+    with monkeypatch.context() as patch:
+        patch.setattr(metric, "SESSION_LABELS", 1)
+        asked.clear()
+        metric.nearest_first([mmlu, gsm], ask_all, lambda heading: True)
+        assert asked[-2:] == [[[first]], [[second]]]
+        asked.clear()
+        metric.nearest_first([gsm, mmlu], ask_all, lambda heading: True)
+        assert asked[-1] == [[second]]
+    prompts: list[tuple[str, str]] = []
+
+    async def query(prompt: str, options: Any):
+        prompts.append((prompt, options.system_prompt))
+        script = [("open", {"locator": "table:Table 1"})]
+        if first in prompt:
+            script.append(
+                ("record", {"answers": [{"label": 1, "concept": "k1", "locator": "table:Table 1", "quote": "AUROC"}]})
+            )
+        async for m in scripted(script, result(cost=0.0))(prompt, options):
+            yield m
+
+    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=query)
+    decided, _ = metric.decide(
+        [mmlu, gsm, HEADINGS[1]], Vocab(), runner, {}, {}, spaces={"p1": space()}, tweaks=frozenset({"nearest-first"})
+    )
+    assert decided["b1"] == {"metric": "area-under-roc", "by": "agent", "direction": "higher"}
+    assert decided["b2"]["metric"] is None
+    # only a session of such questions is told they are questions; a session of labels reads as before
+    by = {
+        ("question" if first in p else "whole" if table in p else "labels"): system
+        for p, system in prompts
+        if "Labels:" in p
+    }
+    assert metric.MEASURED_NOTE in by["question"] and metric.MEASURED_NOTE in by["whole"]
+    assert metric.MEASURED_NOTE not in by["labels"] and f"Caption: {caption}" in next(
+        p for p, _ in prompts if first in p
+    )
+
+
 def test_sessions_in_parallel_give_the_same_answers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     headings = [*HEADINGS, {"id": "h4", "paper": "p1", "labels": ["Depth"], "caption": "Other table"}]
 
