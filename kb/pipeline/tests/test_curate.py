@@ -259,11 +259,19 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
 
     monkeypatch.setattr(curate, "curate", fake)
     monkeypatch.delenv("PIPELINE_ROWS", raising=False)
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     args = ["curate", "--schema", "s.json", "--model", "fake:reader"]
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "a")]) == 0
     assert "the report" in capsys.readouterr().out and cli.os.environ["PIPELINE_ROWS"] == "fake:reader"
+    assert "PIPELINE_TABLE_READER" not in cli.os.environ  # a reader that cannot read a page is not made one
+    monkeypatch.setenv("PIPELINE_ROWS", "subscription:some-model")
+    assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "p")]) == 0
+    assert cli.os.environ["PIPELINE_TABLE_READER"] == "subscription:some-model"  # a PDF's tables are read by default
+    capsys.readouterr()
+    monkeypatch.setenv("PIPELINE_ROWS", "fake:reader")
+    monkeypatch.delenv("PIPELINE_TABLE_READER")
     assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--supplements"]) == 1
-    assert asked == [False, True]
+    assert asked == [False, False, True]
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "c"), "--figures"]) == 0
     assert asked[-1] and cli.os.environ.pop("LLM_PROVIDER") == "subscription"

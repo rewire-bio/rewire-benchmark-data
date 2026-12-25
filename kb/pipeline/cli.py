@@ -405,6 +405,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "curate":
         os.environ.setdefault("PIPELINE_ROWS", args.model)
+        reader = os.environ["PIPELINE_ROWS"]
+        if table_reader.priced(reader):  # a PDF's tables are read by the same reader, or a PDF gives none
+            os.environ.setdefault("PIPELINE_TABLE_READER", reader)
         if args.figures:  # the figure reader takes the same sign-in as the reader of tables
             os.environ.setdefault("LLM_PROVIDER", "subscription")
         done = curate.curate(
