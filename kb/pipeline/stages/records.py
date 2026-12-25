@@ -156,6 +156,31 @@ def matcher_from(links: BaseModel | None, ranked: Any, candidates: Any = None) -
     return matcher
 
 
+def unlisted(extraction: Extraction, links: BaseModel | None) -> tuple[Extraction, list[dict[str, Any]]]:
+    """The extraction without the values that would start a new system on a label nobody took for one.
+
+    A value the cast marks `outside` has no label that names a system the paper evaluates. Where the
+    link stage also found no record for it and read no name for it in the paper, the only thing left
+    to write is a new system called by a label of the table ("Ranking", "current models", a setting):
+    it is left out, and its fate says so. A value with a record or a read name is kept, whatever the
+    cast says: the list misses systems, and a link or a name is evidence of its own."""
+    if not isinstance(links, Links):
+        return extraction, []
+    found = {d.pred_id: bool(d.system or (d.named or "").strip()) for d in links.decisions}
+    out = [
+        r
+        for r in extraction.records
+        if ((r.model_extra or {}).get("cast") or {}).get("outside") and found.get(r.pred_id) is False
+    ]
+    if not out:
+        return extraction, []
+    gone = {r.pred_id for r in out}
+    kept = [r for r in extraction.records if r.pred_id not in gone]
+    return extraction.model_copy(update={"records": kept}), [
+        {"pred_id": r.pred_id, "fate": "no_system_named"} for r in out
+    ]
+
+
 def wrong_addresses(results: list[Any], extraction: Extraction) -> int:
     """Results that do not carry the address extract gave their value (docs/spec, rule R6)."""
     given = {r.pred_id: r.printed_at.model_dump() if r.printed_at else None for r in extraction.records}
@@ -225,6 +250,7 @@ class RecordsStage(Stage):
             source_id = made["id"]
         structured = inputs.get("structure")
         not_results: list[dict[str, Any]] = []
+        unnamed: list[dict[str, Any]] = []
         if isinstance(structured, Structured):
             placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
             extraction = headings.headed(extraction, structured.document, placed)
@@ -239,6 +265,7 @@ class RecordsStage(Stage):
             if isinstance(cast, Cast):
                 # the paper's systems, listed once: a read subject that names none gives way to a label that does
                 extraction = casting.applied(extraction, cast)
+                extraction, unnamed = unlisted(extraction, inputs.get("link"))
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         named = None
@@ -352,6 +379,7 @@ class RecordsStage(Stage):
             counts={
                 **out["counts"],
                 "not_a_result": len(left_out),
+                **({"no_system_named": len(unnamed)} if unnamed else {}),
                 **(
                     {
                         "subject_from_cast": sum("member" in v for v in held.values()),
@@ -365,7 +393,7 @@ class RecordsStage(Stage):
             # what the cast said of a value goes with its fate, for a person reading a run
             fates=[
                 {**f, "cast": held[f["pred_id"]]} if f.get("pred_id") in held else f
-                for f in [*left_out, *out.get("fates", [])]
+                for f in [*left_out, *unnamed, *out.get("fates", [])]
             ],
         )
 

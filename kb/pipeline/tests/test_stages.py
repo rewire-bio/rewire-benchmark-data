@@ -1757,6 +1757,46 @@ def test_records_holds_each_value_against_the_cast(linked):
     assert "outside_cast" not in plain.counts
 
 
+def test_a_label_nobody_took_for_a_system_starts_no_new_system(linked):
+    inputs, _ = read_inputs()
+    seen: list[dict] = []
+
+    def build_seen(doc, *args, **kwargs):
+        seen.extend(doc["records"])
+        fates = [{"pred_id": r["pred_id"], "fate": "written"} for r in doc["records"]]
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {"written": 2}, "fates": fates}
+
+    linked.settings.update(
+        writer=lambda: types.SimpleNamespace(build=build_seen, Vocab=lambda: "V"),
+        session=lambda cap: types.SimpleNamespace(spent=0.0),
+        results=lambda preds, title, session: {},
+        paper_files=lambda work: [],
+    )
+    held = Cast(work_id="doi:10.1/x", caster="local:m", members=[{"name": "ToolA"}])
+    first, second = "a", "d"  # the two values none of whose labels names a member
+
+    def links(**of_second):
+        decisions = [
+            {"pred_id": first, "labels": []},  # no record, no name read: only a table label is left
+            {"pred_id": second, "labels": [], **of_second},
+        ]
+        return Links(work_id="doi:10.1/x", paper="p", matcher="resolve", decisions=decisions)
+
+    # the link stage read a name for the second in the paper: it is kept, the first is left out
+    batch = records.RecordsStage().run(make_work(), {**inputs, "cast": held, "link": links(named="NewTool")}, linked)
+    assert first not in [r["pred_id"] for r in seen] and second in [r["pred_id"] for r in seen]
+    assert batch.counts["no_system_named"] == 1 and {"pred_id": first, "fate": "no_system_named"} in batch.fates
+    # a record found for it keeps it too, and a value the link stage did not decide is never left out
+    seen.clear()
+    one = Links(
+        work_id="doi:10.1/x", paper="p", matcher="resolve", decisions=[{"pred_id": second, "labels": [], "system": "s"}]
+    )
+    batch = records.RecordsStage().run(make_work(), {**inputs, "cast": held, "link": one}, linked)
+    assert {first, second} <= {r["pred_id"] for r in seen} and "no_system_named" not in batch.counts
+    # without a link stage's decisions nothing is left out
+    assert records.unlisted(records.casting.applied(inputs["extract"], held), None)[1] == []
+
+
 def test_link_takes_the_subject_the_cast_moved(linked, monkeypatch):
     from kb.pipeline.stages import cast
 
