@@ -32,6 +32,9 @@ from kb.pipeline import database
 from kb.pipeline import schema as schema_mod
 
 ARTICLE = ("article-xml", "article-html", "article-pdf")
+SUPPLEMENT = "supplement"
+READ_FREE = (".xlsx", ".xls", ".csv", ".tsv", ".txt", ".zip", ".docx", ".xml", ".html")  # no reader needed
+SUPPLEMENT_BYTES = 25_000_000  # a larger supplement is a data release, not a table of the paper
 COLUMNS = ("paper", "collected", "tables", "tables with records", "rows", "rows lacking a required field")
 
 Archive = Callable[[str, Path], dict[str, Any]]
@@ -56,7 +59,15 @@ def from_open_sources(request: str, out: Path) -> dict[str, Any]:
     return json.loads((out / "manifest.json").read_text())
 
 
-def collect(papers: list[str], out: Path, archive: Archive) -> list[dict[str, Any]]:
+def wanted_file(role: str, name: str, size: int, supplements: bool) -> bool:
+    """Whether a fetched file is handed to the pipeline: the article always; with `supplements`, a
+    supplementary file of a kind the pipeline reads without a model, up to SUPPLEMENT_BYTES."""
+    if role in ARTICLE:
+        return True
+    return supplements and role == SUPPLEMENT and name.lower().endswith(READ_FREE) and size <= SUPPLEMENT_BYTES
+
+
+def collect(papers: list[str], out: Path, archive: Archive, supplements: bool = False) -> list[dict[str, Any]]:
     """Fetch each paper not fetched before. Writes `works.jsonl` and `objects/<sha256>` under `out`
     and returns one line per paper: {request, status, work_id, title, reason}."""
     objects = out / "objects"
@@ -74,7 +85,7 @@ def collect(papers: list[str], out: Path, archive: Archive) -> list[dict[str, An
         files = []
         for f in manifest.get("files") or []:
             source = folder / f["key"]
-            if f["role"] not in ARTICLE or not source.is_file():
+            if not wanted_file(f["role"], source.name, f["bytes"], supplements) or not source.is_file():
                 continue
             if not (objects / f["sha256"]).is_file():
                 shutil.copyfile(source, objects / f["sha256"])
@@ -222,11 +233,12 @@ def proposed(
 
 def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
-           propose: Propose = by_the_reader, same: Same = said_by_the_reader) -> dict[str, Any]:  # fmt: skip
+           propose: Propose = by_the_reader, same: Same = said_by_the_reader,
+           supplements: bool = False) -> dict[str, Any]:  # fmt: skip
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
-    collected = collect(requests(papers), out, archive)
+    collected = collect(requests(papers), out, archive, supplements)
     root = out / "root"
     if schema_file is None:
         schema_file = proposed(out, collected, run, wanted, propose, cap_usd)

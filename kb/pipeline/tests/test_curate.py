@@ -115,6 +115,32 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
     assert asked == ["PMC7", "PMC9"]
 
 
+def test_supplements_the_pipeline_reads_without_a_model_are_handed_on_when_asked(tmp_path: Path) -> None:
+    def archive(request: str, folder: Path) -> dict:
+        folder.mkdir(parents=True)
+        names = ["article.xml", "supplement.xlsx", "supplement.pdf", "supplement-2.CSV", "data.zip", "movie.mp4"]
+        files = []
+        for n, name in enumerate(names):
+            (folder / name).write_text(name)
+            role = "article-xml" if n == 0 else "supplement"
+            size = curate.SUPPLEMENT_BYTES + 1 if name == "data.zip" else 5
+            files.append({"key": name, "role": role, "sha256": f"{n:064d}", "bytes": size})
+        manifest = {"status": "archived", "work_id": "pmc:PMC1", "title": "A paper", "files": files}
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+        return manifest
+
+    def roles(out: Path) -> list[str]:
+        return [f["sha256"][-1] for f in json.loads((out / "works.jsonl").read_text())["files"]]
+
+    curate.collect(["PMC1"], tmp_path / "plain", archive)
+    assert roles(tmp_path / "plain") == ["0"]
+    curate.collect(["PMC1"], tmp_path / "more", archive, supplements=True)
+    assert roles(tmp_path / "more") == ["0", "1", "3"]  # not the PDF, the file over the size cap or the film
+    # the files fetched before are looked at again when supplements are asked for later
+    curate.collect(["PMC1"], tmp_path / "plain", lambda *a: 1 / 0, supplements=True)
+    assert roles(tmp_path / "plain") == ["0", "1", "3"]
+
+
 def test_nothing_collected_runs_nothing_and_says_so(tmp_path: Path) -> None:
     schema_file = tmp_path / "scores.json"
     schema_file.write_text(json.dumps(SCHEMA))
@@ -143,9 +169,12 @@ def test_papers_are_collected_from_open_sources_without_a_model(tmp_path: Path, 
 
 
 def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkeypatch, capsys) -> None:
-    def fake(papers, schema, out, run, cap_usd, workers, wanted):
+    asked: list[bool] = []
+
+    def fake(papers, schema, out, run, cap_usd, workers, wanted, supplements):
         out.mkdir()
         (out / "report.md").write_text("the report")
+        asked.append(supplements)
         return {"rows": int(papers.name == "some.txt")}
 
     monkeypatch.setattr(curate, "curate", fake)
@@ -153,7 +182,8 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
     args = ["curate", "--schema", "s.json", "--model", "fake:reader"]
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "a")]) == 0
     assert "the report" in capsys.readouterr().out and cli.os.environ["PIPELINE_ROWS"] == "fake:reader"
-    assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b")]) == 1
+    assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--supplements"]) == 1
+    assert asked == [False, True]
     monkeypatch.delenv("PIPELINE_ROWS")
 
     made: list[Fake] = []

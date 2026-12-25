@@ -268,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     cur.add_argument("--cap-usd", type=float, default=5.0, help="spend cap for paid model calls")
     cur.add_argument("--workers", type=int, default=1)
+    cur.add_argument(
+        "--supplements",
+        action="store_true",
+        help="also read each paper's supplementary spreadsheets, delimited and text files (not its PDFs)",
+    )
     base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
     base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
@@ -363,8 +368,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "curate":
         os.environ.setdefault("PIPELINE_ROWS", args.model)
         done = curate.curate(
-            args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want
-        )
+            args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
+            supplements=args.supplements,
+        )  # fmt: skip
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())
         return 0 if done["rows"] else 1

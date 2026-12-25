@@ -202,6 +202,7 @@ uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
 | `--papers` | a text file with one DOI, PMC id or arXiv id per line (`#` starts a comment) |
 | `--schema` | a schema file: the tables you want and, for each field, a type and a description (next section). Leave it out and one is proposed from the tables the papers print, written to `<out>/schema.json` and filled; edit that file and run again to change what is kept |
 | `--want` | with no `--schema`: what you want from the papers, in a sentence, for the proposal to follow |
+| `--supplements` | also read each paper's supplementary spreadsheets, delimited and text files, zipped or not, up to 25 MB each. Supplementary PDFs are not read. A supplement can hold thousands of rows the article only summarises |
 | `--out` | a folder; everything is kept there and a second run takes up where the first stopped |
 
 | It writes under `--out` | |
@@ -235,7 +236,7 @@ number of it is printed in the passage it names. Eight open-access papers on the
 no table gave no rows without it and 36 with it.
 
 What it does not do yet: read the text of a paper whose tables already gave rows, read a value only
-drawn in a figure, read supplements, or fetch a paper that is not open access.
+drawn in a figure, read supplementary PDFs, or fetch a paper that is not open access.
 
 ## Rows of a schema file (`--schema`)
 
