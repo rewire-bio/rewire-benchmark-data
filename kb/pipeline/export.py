@@ -22,6 +22,9 @@ What goes in is a list of named fields per stage (`TABLES`), never a copied enve
     made_by    the receipt: for each stage version exported, the commit, settings (which name the
                models used) and output contract it was made with
     row        each row a schema file's tables were filled with (a run given --schema), fields as printed
+    same_name  each printed name that a run of `pipeline curate` said denotes the same thing as another
+               (`<root>/derived/same-names/<schema>.json`): schema, kind, the name the group goes by, the
+               name as printed, and why; only names an exported row of that schema prints
     name       a search table over the names in the tables above
     corpus_name   each tagged name counted over every exported paper: its key, the spelling printed
                   most, kind, papers, mentions, and whether a record holds a spelling of it
@@ -60,6 +63,7 @@ SCHEMA_VERSION = 1
 QUOTE = 300  # the longest text kept; a longer one is cut and ends with the mark
 CUT = " [...]"
 EVERY = ("work_id", "stage", "version", "head")
+SAME = "same-names"  # the folder under derived/ that holds each schema's groups of names for one thing
 
 Row = dict[str, Any]
 
@@ -217,6 +221,17 @@ CORPUS: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
+def same_names(root: Path, printed: dict[str, set[str]]) -> Iterator[tuple[str, str, str, str, str]]:
+    """Each name of a stored group that an exported row of its schema prints, under the group's
+    first such name: schema, kind, that name, the name, why. A group with one such name says nothing."""
+    for file in sorted((root / "derived" / SAME).glob("*.json")):
+        held = printed.get(file.stem, set())
+        for group in json.loads(file.read_text()):
+            names = [n for n in group["names"] if n in held]
+            for name in names if len(names) > 1 else []:
+                yield file.stem, group["kind"], names[0], name, group.get("why", "")
+
+
 def listed(index: Path) -> set[str]:
     """The works the bucket index lists. A withdrawn or merged-away work has no line in it."""
     with (index / "works.jsonl").open() as fh:
@@ -254,10 +269,12 @@ def export(
         db.execute(f'create index "{table}_work" on "{table}"(work_id)')
     for table, (_, fields) in CORPUS.items():
         db.execute(f'create table "{table}"({", ".join(f'"{f}"' for f in (*fields, "head"))})')
+    db.execute("create table same_name(schema, kind, entity, printed, why, head)")
     db.execute("create table made_by(stage, version, head, git_commit, created_at, contract, settings)")
     db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work_id unindexed)")
     counts: Counter[str] = Counter()
     versions: set[tuple[str, str]] = set()
+    in_rows: dict[str, set[str]] = {}  # schema -> every field value an exported row of it prints
 
     def put(table: str, work_id: str, stage: str, version: str, row: Row) -> None:
         fields = TABLES[table]
@@ -309,12 +326,17 @@ def export(
                         row["key"] = key(row["text"])
                     if table == "paper" and work != work_id:
                         row["stored_as"] = work
+                    if table == "row":
+                        in_rows.setdefault(row["schema"], set()).update(row["fields"].values())
                     put(table, work_id, stage, env.version, row)
                 names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
                 db.executemany(
                     "insert into name values(?,?,?,?)",
                     [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
                 )
+    for found in same_names(root, in_rows):
+        db.execute("insert into same_name values(?,?,?,?,?,?)", [*map(clip, found), head])
+        counts["same_name"] += 1
     for stage, version in sorted(versions):
         # what made this version, as the run that first wrote it described it (store.Store.describe)
         made = json.loads(read_text(derived.store.folder(derived.stages[stage].folder, version) / VERSION_FILE) or "{}")
