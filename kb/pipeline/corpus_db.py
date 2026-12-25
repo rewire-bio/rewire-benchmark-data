@@ -192,6 +192,9 @@ KINDS = {"method": "system", "model": "system", "system": "system", "dataset": "
          "task": "task", "metric": "metric"}  # fmt: skip
 
 
+VARIANTS = 3  # second spellings of the name itself that same_as lists
+
+
 def same_as(db: sqlite3.Connection, given: str, kind: str = "", limit: int = 20) -> dict[str, Any]:
     """The other printed names that are the same thing as this one, each with what says so: a
     record that holds both, a short form papers define, a second spelling, or the same name written
@@ -229,11 +232,14 @@ def same_as(db: sqlite3.Connection, given: str, kind: str = "", limit: int = 20)
         "select text, count(distinct work) from seen where key = ? and by != 'record' group by text order by 2 desc, 1",
         (k,),
     ).fetchall()
-    asked = squash(corpus._bare(given))
+    asked, variants = squash(corpus._bare(given)), 0
     for text, n in spelled:
         its = squash(corpus._bare(text))
         if its == asked or (its not in shorts and asked not in shorts):
-            offer(text, "", 1.0, "the same spelling but for case, spacing and punctuation", n)
+            # a few second spellings show how it is written; the rest say nothing new
+            if text.strip() != given.strip() and variants < VARIANTS:
+                variants += 1
+                offer(text, "", 1.0, "the same spelling but for case, spacing and punctuation", n)
         elif its in shorts:
             offer(text, "", 0.95, f"{n} paper(s) print it as the short form of this name", n)
         else:
@@ -243,7 +249,8 @@ def same_as(db: sqlite3.Connection, given: str, kind: str = "", limit: int = 20)
         "group by long order by 2 desc, 1 limit ?",
         (k, limit),
     ):
-        offer(long, "", 0.95, f"{n} paper(s) define the short form with this long form", n)
+        # one paper's reading of a bracket is weak evidence; two papers agreeing is not
+        offer(long, "", 0.95 if n >= 2 else 0.6, f"{n} paper(s) define the short form with this long form", n)
     # the same name written with a noun after it, in either direction
     own = db.execute("select name from name where key = ?", (k,)).fetchone()
     rest, noun, part = name_groups.head(own[0]) if own else ("", "", False)
