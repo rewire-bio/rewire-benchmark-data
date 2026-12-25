@@ -34,6 +34,7 @@ from kb.pipeline import schema as schema_mod
 ARTICLE = ("article-xml", "article-html", "article-pdf")
 SUPPLEMENT = "supplement"
 READ_FREE = (".xlsx", ".xls", ".csv", ".tsv", ".txt", ".zip", ".docx", ".xml", ".html")  # no reader needed
+SUPPLEMENT_ROWS = 200  # a supplementary table that gives more rows is a full listing, left out of the database
 SUPPLEMENT_BYTES = 25_000_000  # a larger supplement is a data release, not a table of the paper
 COLUMNS = ("paper", "collected", "tables", "tables with records", "rows", "rows lacking a required field")
 
@@ -102,6 +103,28 @@ def collect(papers: list[str], out: Path, archive: Archive, supplements: bool = 
             works.append({"work_id": line["work_id"], "kind": "paper", "title": line["title"], "files": files})
     (out / "works.jsonl").write_text("".join(json.dumps(w) + "\n" for w in works))
     return found
+
+
+def without_listings(rows: list[Any], out: Path, most: int) -> tuple[list[Any], list[tuple[str, str, int]]]:
+    """The rows without those of each supplementary table that gave more than `most` rows, and the
+    tables left out as (paper, table, rows). An article prints what it found; a supplement often
+    lists everything that was tested, thousands of rows to a table. `most` 0 keeps every row."""
+    works = [json.loads(line) for line in (out / "works.jsonl").read_text().splitlines()]
+    extra = {f["sha256"] for w in works for f in w["files"] if f["role"] == SUPPLEMENT}
+    kept, left = [], []
+    for paper in rows:
+        by_table: dict[str, list[Any]] = {}
+        for row in paper.rows:
+            by_table.setdefault(row.source_table, []).append(row)
+        dropped = set()
+        for table, held in by_table.items():
+            files = {a.file for row in held for value in row.fields.values() for a in value.printed_at}
+            if most and len(held) > most and files and files <= extra:
+                dropped.add(table)
+                left.append((paper.work_id, table, len(held)))
+        keep = [row for row in paper.rows if row.source_table not in dropped]
+        kept.append(paper.model_copy(update={"rows": keep}) if dropped else paper)
+    return kept, left
 
 
 def latest_report(root: Path) -> dict[str, Any]:
@@ -234,7 +257,7 @@ def proposed(
 def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
            propose: Propose = by_the_reader, same: Same = said_by_the_reader,
-           supplements: bool = False) -> dict[str, Any]:  # fmt: skip
+           supplements: bool = False, supplement_rows: int = SUPPLEMENT_ROWS) -> dict[str, Any]:  # fmt: skip
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
@@ -247,7 +270,7 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
         run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(root),
              "--all", "--schema", str(schema_file), "--schema-only", "--text", "--workers", str(workers),
              "--cap-usd", str(cap_usd)])  # fmt: skip
-    rows = database.stored_rows(root, sha)
+    rows, left = without_listings(database.stored_rows(root, sha), out, supplement_rows)
     try:
         groups, unjoined = same_names(out, schema, rows, collected, same, cap_usd), ""
     except Exception as error:  # the rows are read: a naming session that fails must not cost the database
@@ -261,6 +284,12 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
         joined = sum(len(g["names"]) for g in groups)
         text += f"\n{joined} names were joined into {len(groups)} entities (same-names.json, which you can edit):\n\n"
         text += "".join(f"- {g['kind']}: {' = '.join(g['names'])}. {g.get('why', '')}".rstrip() + "\n" for g in groups)
+    if left:
+        text += (
+            f"\n{len(left)} supplementary tables gave more than {supplement_rows} rows each and were left out of "
+            f"the database as full listings ({sum(n for _, _, n in left)} rows; --supplement-rows 0 keeps them):\n\n"
+        )
+        text += "".join(f"- {work_id}: table {table}, {n} rows\n" for work_id, table, n in left)
     (out / "report.md").write_text(text)
     return {"database": str(out / f"{schema.name}.sqlite"), "report": str(out / "report.md"),
             "schema": str(schema_file), **held,
