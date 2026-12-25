@@ -411,3 +411,17 @@ def test_an_answer_is_stored_whole_and_leaves_no_part_file(tmp_path):
     llm.keep(path, {"data": {"a": 1}})
     llm.keep(path, {"data": {"a": 2}})
     assert json.loads(path.read_text()) == {"data": {"a": 2}} and [p.name for p in path.parent.iterdir()] == ["k.json"]
+
+
+def test_a_text_value_holds_one_number():
+    def entry(value, unit=""):
+        return {"value": value, "unit": unit, "sentence": "s", "system": "A"}
+
+    out = text_results.one_number([
+        entry("18.42 s", "s"), entry("71.5%", "%"), entry("0.27 versus 0.81"), entry("0.86 and 0.93"),
+        entry("0.85 ± 0.02"), entry("0.99 (0.97-1.00)"), entry("5 ms", "s"), entry("12", "s"),
+    ])  # fmt: skip
+    assert [r["value"] for r in out] == [
+        "18.42", "71.5%", "0.27", "0.81", "0.86", "0.93", "0.85 ± 0.02", "0.99 (0.97-1.00)", "5 ms", "12",
+    ]  # fmt: skip
+    assert all(r["system"] == "A" for r in out)

@@ -95,6 +95,26 @@ def grounded(results: list[dict], text: str, min_pairs: float | None = None) -> 
     return kept, dropped
 
 
+PLAIN = r"[-+]?\d+(?:[.,]\d+)*\s?%?"
+TWO = re.compile(rf"^\s*({PLAIN})\s+(?:versus|vs\.?|and)\s+({PLAIN})\s*$", re.I)
+
+
+def one_number(results: list[dict]) -> list[dict]:
+    """Each entry with one number as its value, as the prompt asks. A value that carries its unit
+    ("18.42 s" with unit "s") loses it, since the unit has a field of its own; a percent sign stays,
+    being part of the printed number. A value that joins two plain numbers ("0.27 versus 0.81",
+    "0.86 and 0.93") becomes two entries of the same sentence. An interval or an error printed with
+    a number ("0.85 ± 0.02", "0.99 (0.97-1.00)") is one value and is left whole."""
+    out = []
+    for r in results:
+        value, unit = (r.get("value") or "").strip(), (r.get("unit") or "").strip()
+        if unit and unit != "%" and value.endswith(unit) and re.search(r"\d\s*$", value[: -len(unit)]):
+            value = value[: -len(unit)].strip()
+        both = TWO.match(value)
+        out.extend({**r, "value": v.strip()} for v in (both.groups() if both else [value]))
+    return out
+
+
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
     model = (config.get("models") or MODELS)[0]
     system = (HERE / PROMPT).read_text()
@@ -107,6 +127,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
                              effort=config.get("effort", "high"))
         results = (answer["data"] or {}).get("results", [])
         kept, _ = grounded(results, text, config.get("min_pairs", 0.8))
+        kept = one_number(kept)
         rel = path.relative_to(folder).as_posix()
         for r in kept:
             preds.append({
