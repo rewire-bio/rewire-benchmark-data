@@ -10,6 +10,9 @@ An output is written whole under the hash of its inputs and never changed in pla
 section 6.3, rule C5): the same inputs and code give the same folder, and a build that finds it
 there writes nothing but the pointer.
 
+The pass `groups` is read from the current `names` output: which counted names are one thing and
+which record each is (kb/pipeline/name_groups.py).
+
 The pass `names` is the tables kb/pipeline/corpus_db.py builds from every paper's mentions: each
 name as it is counted, the places it is printed, the spellings the records hold and the short forms
 papers define. It holds names and their places, not the papers' text.
@@ -19,17 +22,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import corpus, corpus_db, mentions
+from kb.pipeline import corpus, corpus_db, mentions, name_groups
 from kb.pipeline.contracts import Envelope, Mentions
 from kb.pipeline.stage import fingerprint
 
 NAMES = "names"
 NAMES_FILE = "names.sqlite"
+GROUPS = "groups"
+GROUPS_FILE = "groups.sqlite"
 
 
 def folder(root: Path, name: str) -> Path:
@@ -135,3 +141,35 @@ def names(root: Path, record_names: Callable[[], mentions.Names]) -> dict[str, A
     out = write(root, NAMES, names_version(), inputs, make)
     manifest = json.loads((out / "manifest.json").read_text())
     return {"folder": str(out.relative_to(root)), "papers": len(stored), "files": manifest["files"]}
+
+
+def groups_version() -> str:
+    return fingerprint([Path(__file__), Path(name_groups.__file__), Path(mentions.__file__)])
+
+
+def groups(root: Path) -> dict[str, Any]:
+    """Build the pass `groups` from the current output of the pass `names`."""
+    source = current(root, NAMES)
+    if source is None:
+        raise ValueError("the pass names has no current output: build it first")
+    manifest = json.loads((source / "manifest.json").read_text())
+    inputs = [
+        {
+            "stage": NAMES,
+            "version": manifest["version"],
+            "work_id": "",
+            "sha256": manifest["files"][NAMES_FILE]["sha256"],
+        }
+    ]
+    made: dict[str, Any] = {}
+
+    def make() -> dict[str, bytes]:
+        held = sqlite3.connect(":memory:")
+        held.deserialize(read(source, NAMES_FILE))
+        db = name_groups.build(held)
+        made.update(name_groups.summary(db))
+        return {GROUPS_FILE: bytes(db.serialize()), "summary.json": (json.dumps(made, indent=1) + "\n").encode()}
+
+    out = write(root, GROUPS, groups_version(), inputs, make)
+    summary = json.loads((out / "summary.json").read_text())
+    return {"folder": str(out.relative_to(root)), **summary}

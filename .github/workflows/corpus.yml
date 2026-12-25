@@ -249,6 +249,17 @@ jobs:
           { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           aws s3 sync "$ROOT/derived/entities" "s3://$R2_BUCKET/derived/entities/" --exclude "*" --include "*.json" --include "*.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
+      - name: Write the whole-corpus passes
+        run: |
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          # Each pass is written whole under the hash of its inputs and never changed in place.
+          uv run pipeline corpus names --root "$ROOT" | tee "$RUNNER_TEMP/names.json"
+          uv run pipeline corpus groups --root "$ROOT" | tee "$RUNNER_TEMP/groups.json"
+          { echo "Name groups (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/groups.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          for pass in names groups; do
+            aws s3 sync "$ROOT/derived/corpus/$pass" "s3://$R2_BUCKET/derived/corpus/$pass/" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          done
       - name: Keep the count
         uses: actions/upload-artifact@v4
         with:
