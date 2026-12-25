@@ -97,6 +97,21 @@ claude mcp add rewire-pipeline -- uv run --project <this repository> pipeline se
 | `source_tables`, `source_table`, `source_cells`, `source_cell`, `source_find` | what the paper's files print, from the same store the pipeline's agents read: tables, one table as a grid, cells by text, a cell with its headings, and passages, each with its address into the archived file |
 | `search` | a name across every paper: the systems, datasets, benchmarks, metrics and labels in the mentions, extract, cast, link and records outputs, with the papers that print each |
 
+| `archive_overview`, `archive_works`, `archive_work`, `archive_files` | what the archive holds, from the bucket index (`--index <folder>`): works by id, title, kind, year, file role or code links; one work with its files, code links, merged ids and withdrawn files; files by work, role, type or sha256 |
+
+Every tool is an operation of one read API (`api.py`; specification, rule P16), and the same operations
+answer over HTTP when the server listens on a port:
+
+```sh
+uv run pipeline serve --root .pipeline --index index/ --transport streamable-http
+curl 'http://127.0.0.1:8765/api'                                    # the operations and their parameters
+curl 'http://127.0.0.1:8765/api/archive_works?query=splicing&code=true'
+curl 'http://127.0.0.1:8765/api/values?work_id=doi:10.1126/sciadv.ady9432&text=AUROC'
+```
+
+A new operation is one function in `api.operations`: it becomes an MCP tool and an HTTP path with no
+other change. `index/` is the bucket's index folder, pulled first (`aws s3 sync s3://$R2_BUCKET/index/ index/`).
+
 The stages come from `stages/__init__.py`, so a new stage is served by `overview`, `paper` and
 `output` when it is added; give it an entry in `serve.NAMES` if its output prints names `search`
 should find. The server reads the newest output of each stage that ended ok, sees outputs a run

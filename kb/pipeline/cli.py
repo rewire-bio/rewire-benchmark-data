@@ -338,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         "--host", default="127.0.0.1", help="on a host other machines reach, the text of archived files is left out"
     )
     served.add_argument("--port", type=int, default=8765)
+    served.add_argument("--index", type=Path, help="the bucket's index/ folder, for the operations over the archive")
     exported = sub.add_parser("export", help="write the extracted data of a root as one SQLite file to publish")
     exported.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     exported.add_argument("--out", type=Path, required=True)
@@ -347,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(export_mod.export(args.root, args.out, runner.commit(), args.index, runner.now()), indent=1))
         return 0
     if args.command == "serve":
-        return serve_mod.serve(args.root, args.transport, args.host, args.port)
+        return serve_mod.serve(args.root, args.transport, args.host, args.port, args.index)
 
     # Papers run in threads, and the PDF renderer cannot be used from two at once: the table reader's
     # lock becomes the one the other renderers take (set here, so the structure stage's files and

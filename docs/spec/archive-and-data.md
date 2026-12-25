@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.10, 2026-12-25. Owner: Tim Richardson.
+Version 3.11, 2026-12-25. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -541,6 +541,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | P9 | A stage that reads the record store MUST key its output by every part of the store it reads. | Gap G15 |
 | P10 | A rerun MUST replace what was published for a paper whole. Nothing is merged into an earlier export. | `kb/pipeline/tests/test_export.py::test_rule_every_row_says_where_it_came_from_and_a_new_export_replaces_the_old` |
 | P15 | An output that is not JSON (vectors, a database) MUST be a file beside its envelope, `<derived file name>.<name>.<ext>`, in a standard format (`.npy`, `.parquet`, `.sqlite`). The envelope's payload MUST name each such file with its `sha256`, `bytes`, format and, for vectors, the model with its revision, the dimension, the number type and what each row is, by passage or cell id in the order of the rows. A reader MUST check the hash, and MUST NOT read such a file without its envelope. | `kb/pipeline/tests/test_embeddings.py::test_rule_a_vector_file_is_named_in_the_payload_and_read_only_with_its_hash`, `kb/pipeline/tests/test_embeddings.py::test_rule_the_runner_writes_the_file_beside_its_envelope` |
+| P16 | The archive's index, the corpus and the derived data MUST be read through one API (`kb/pipeline/api.py`): operations with typed parameters that return plain data. The MCP tools and the HTTP paths under `/api` MUST be those operations one for one, with the same names, parameters and descriptions, and MUST add none of their own. The operations over the archive read `index/` only, follow a merged work id to the work that stays (rule A36), and may be served to anyone; an operation that returns what archived files print is offered on this machine only (rules L3 and P13). | `kb/pipeline/tests/test_api.py::test_rule_the_api_is_the_one_way_in_and_mcp_and_http_add_nothing`, `kb/pipeline/tests/test_api.py::test_rule_a_work_id_is_followed_through_the_merged_list`, `kb/pipeline/tests/test_api.py::test_rule_what_archived_files_print_is_not_offered_to_other_machines` |
 
 ### 8.1.1 Reading stage outputs
 
@@ -552,6 +553,12 @@ anyone (Tim, 24 December 2026). The text of archived files stays private (rule L
 The rows a run given `--schema` wrote (stage `rows`) are served with the rest: the `rows` tool lists each
 schema's tables and returns a table's rows across papers, and `pipeline export` writes them to its `row`
 table, one stored output for each schema a paper was filled against.
+
+The server is three layers (rule P16). The API (`kb/pipeline/api.py`) is a set of read operations over
+the archive's index (`archive_overview`, `archive_works`, `archive_work`, `archive_files`; start the
+server with `--index <folder>`), the corpus (the `source_` operations) and the derived data (the rest).
+HTTP serves each at `GET /api/<operation>?<parameter>=<value>` and lists them at `GET /api`. MCP offers
+each as a tool of the same name. An agent uses the tools; a program may use either.
 
 Three of its tools read all papers at once, from the stored mentions (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the names counted over every paper, with or without a record; `corpus_name` gives

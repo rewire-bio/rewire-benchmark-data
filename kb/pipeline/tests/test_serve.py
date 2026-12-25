@@ -362,6 +362,7 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
     assert sorted(t.name for t in tools) == sorted([
         "overview", "papers", "paper", "output", "values", "rows", "source_tables", "source_table", "source_cells",
         "source_cell", "source_find", "search", "corpus_names", "corpus_name", "corpus_together",
+        "archive_overview", "archive_works", "archive_work", "archive_files",
     ])  # fmt: skip
     assert all(t.annotations.read_only_hint and t.description for t in tools)
     assert text_of(call(server, "overview", {}))["papers"] == 2
@@ -397,14 +398,15 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
             call()
     offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
     assert offered == {"overview", "papers", "paper", "output", "values", "search", "rows", "corpus_names",
-                       "corpus_name", "corpus_together"}  # fmt: skip
+                       "corpus_name", "corpus_together", "archive_overview", "archive_works", "archive_work",
+                       "archive_files"}  # fmt: skip
     ran = []
 
     class Server:
         def run(self, transport, **more):
             ran.append((transport, more))
 
-    def build(derived):
+    def build(derived, index=None):
         ran.append(derived.text)
         return Server()
 

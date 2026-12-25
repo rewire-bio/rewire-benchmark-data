@@ -672,6 +672,9 @@ found, the table readings, the paper's systems and data, the link decisions and 
 
 These are the pipeline's own outputs, as it stored them; a record's `status` says how far it has got.
 
+archive_overview, archive_works, archive_work and archive_files say what the archive holds (works,
+files, roles, licences, links to code), from the bucket index.
+
 Suggested order: overview for what is stored; papers to find a paper's id; paper for what each stage
 holds for it; values for its extracted values with their links; output for any stage's stored output
 (walk into it with path); search for a name across all papers; corpus_names, corpus_name and
@@ -689,152 +692,47 @@ def loopback(host: str) -> bool:
         return False
 
 
-def build_server(derived: Derived) -> Any:
-    """The MCP server over a root. Every tool only reads."""
+def build_server(derived: Derived, index: Path | None = None) -> Any:
+    """The MCP server over a root and, with `index`, the bucket index. It is a thin layer on the
+    API (`kb.pipeline.api.operations`): one read-only tool for each operation, and the same
+    operations over HTTP under /api when the server listens on a port."""
+    import functools
+
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
+
+    from kb.pipeline import api
 
     server = MCPServer(name="rewire-pipeline", version="1", instructions=INSTRUCTIONS)
     read_only = ToolAnnotations(
         read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
     )
+    found = api.operations(derived, api.Archive(index))
 
-    def served(call: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
-        try:
-            with derived.lock:  # one call at a time: the search databases are single connections
-                return call(*args)
-        except NotServed as error:
-            raise ToolError(str(error)) from error
+    def tool(call: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+        @functools.wraps(call)
+        def asked(*args: Any, **named: Any) -> dict[str, Any]:
+            try:
+                return call(*args, **named)
+            except NotServed as error:
+                raise ToolError(str(error)) from error
 
-    @server.tool(annotations=read_only)
-    def overview() -> dict[str, Any]:
-        """Each pipeline stage, what its stored output holds, how many papers have one, and the
-        folders under the root that are not stage outputs."""
-        return served(derived.overview)
+        return asked
 
-    @server.tool(annotations=read_only)
-    def papers(query: str = "", stage: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
-        """The papers with stored outputs: id, title and the stages each has. query words must all be
-        in the id or title; stage keeps the papers that have that stage's output."""
-        return served(derived.papers, query, stage, limit, offset)
-
-    @server.tool(annotations=read_only)
-    def paper(work_id: str) -> dict[str, Any]:
-        """One paper: its archived files and code links and, for each stage, the version, status,
-        eval and how many items each list of its output holds."""
-        return served(derived.paper, work_id)
-
-    @server.tool(annotations=read_only)
-    def output(
-        work_id: str, stage: str, path: str = "", limit: int = PAGE, offset: int = 0, version: str = ""
-    ) -> dict[str, Any]:
-        """The stored output of one stage for one paper (the newest that ended ok, or a version).
-        path is a JSON Pointer into it, such as /tables/0/blocks. A list is paged with limit and
-        offset. A part too long to send comes back as its outline: go deeper with path."""
-        return served(derived.output, work_id, stage, path, limit, offset, version)
-
-    @server.tool(annotations=read_only)
-    def values(work_id: str, text: str = "", table: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
-        """Each value extracted from a paper, with its labels and address, the record the linker
-        chose for it (system, benchmark, dataset) and what the records stage did with it. text keeps
-        values whose printed value or a label holds it; table keeps one table (the extractor's
-        table_ref)."""
-        return served(derived.values, work_id, text, table, limit, offset)
-
-    @server.tool(annotations=read_only)
-    def search(text: str, stage: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        """A name across every paper: the systems, datasets, benchmarks, metrics and labels that the
-        mentions, extract, cast, link and records outputs print, with how many papers print each and
-        which. All words must match. stage keeps one stage's names. The first call reads every
-        paper's outputs and can take a while on a large root."""
-        return served(derived.search, text, stage, limit, offset)
-
-    @server.tool(annotations=read_only)
-    def rows(
-        schema: str = "", table: str = "", work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0
-    ) -> dict[str, Any]:
-        """The rows that a schema file's tables were filled with from papers (a run given --schema).
-        With no table: each schema, its tables and how many rows and papers each has. With a table:
-        its rows across papers, each field as printed; text keeps rows where every word is in some
-        field; work_id keeps one paper. not_from_a_cell names the fields read from a figure or text of the
-        extraction; given_as_text names the fields the reader copied from the paper's text, each with the
-        passage or table that prints it (a row read from running text has every field there).
-        The address of each value is in the stored output: output(work_id, "rows")."""
-        return served(derived.rows, schema, table, work_id, text, limit, offset)
-
-    @server.tool(annotations=read_only)
-    def corpus_names(
-        text: str = "",
-        kind: str = "",
-        record: str = "",
-        min_papers: int = 2,
-        limit: int = PAGE,
-        offset: int = 0,
-        proper: bool = False,
-    ) -> dict[str, Any]:
-        """The names a span tagger marked, counted over every paper, most papers first. Spellings
-        that differ in case, spacing or punctuation are one name, and so are a short form and its
-        long form where papers define one. text keeps names whose spelling holds it; kind is system,
-        dataset, metric or task; record "without" keeps names no stored record holds, "with" the
-        others; proper keeps names printed with a capital or a digit, leaving out common words such as
-        "training set"."""
-        return served(derived.corpus_names, text, kind, record, min_papers, limit, offset, proper)
-
-    @server.tool(annotations=read_only)
-    def corpus_name(name: str) -> dict[str, Any]:
-        """One name across the archive: each spelling and who found it, the long forms papers give
-        it, the kinds it was tagged as, the papers, some places with the words around it, the
-        records that hold it, and the names and records spelled nearly the same. Read this before
-        proposing a record: near_names shows second spellings and near_records what the store has."""
-        return served(derived.corpus_name, name)
-
-    @server.tool(annotations=read_only)
-    def corpus_together(name: str, kind: str = "", limit: int = 25) -> dict[str, Any]:
-        """The names printed in the same passage, caption or table as a name, by how many papers
-        print the two together: for a system, the datasets and metrics it is reported with."""
-        return served(derived.corpus_together, name, kind, limit)
-
-    if derived.text:
-        _source_tools(server, derived, served, read_only)
+    for call in found.values():
+        server.tool(annotations=read_only)(tool(call))
+    api.routes(server, found)
     return server
 
 
-def _source_tools(server: Any, derived: Derived, served: Callable[..., dict[str, Any]], read_only: Any) -> None:
-    @server.tool(annotations=read_only)
-    def source_tables(work_id: str, query: str = "") -> dict[str, Any]:
-        """The tables a paper's files print: id (t3), label, caption, size and how each was read.
-        query words must all be in the label, caption or footnotes."""
-        return served(derived.source_tables, work_id, query)
-
-    @server.tool(annotations=read_only)
-    def source_table(work_id: str, table: str, start: int = 1, rows: int = 60) -> dict[str, Any]:
-        """One table as a grid with numbered rows (r) and columns (c), from row start."""
-        return served(derived.source_table, work_id, table, start, rows)
-
-    @server.tool(annotations=read_only)
-    def source_cells(work_id: str, table: str, text: str) -> dict[str, Any]:
-        """The cells of a table that print some text, as references like t3!r4c2, each with the
-        address of the place in the archived file."""
-        return served(derived.source_cells, work_id, table, text)
-
-    @server.tool(annotations=read_only)
-    def source_cell(work_id: str, ref: str) -> dict[str, Any]:
-        """One cell (t3!r4c2): what it prints, its table's caption and footnotes, the headings above
-        it, the labels in its row, and its address in the archived file."""
-        return served(derived.source_cell, work_id, ref)
-
-    @server.tool(annotations=read_only)
-    def source_find(work_id: str, query: str, limit: int = 8) -> dict[str, Any]:
-        """Passages of a paper's prose that hold every word of the query, best first, each with its
-        section and its address in the archived file."""
-        return served(derived.source_find, work_id, query, limit)
-
-
-def serve(root: Path, transport: str = "stdio", host: str = "127.0.0.1", port: int = 8765) -> int:
+def serve(
+    root: Path, transport: str = "stdio", host: str = "127.0.0.1", port: int = 8765, index: Path | None = None
+) -> int:
     """Run the server until it is stopped. On a host other machines can reach it serves the
-    extracted data and leaves out the text of archived files (specification, rule P13)."""
-    server = build_server(Derived(root, text=transport == "stdio" or loopback(host)))
+    extracted data and leaves out the text of archived files (specification, rule P13). `index` is
+    the bucket's index folder, for the operations over the archive."""
+    server = build_server(Derived(root, text=transport == "stdio" or loopback(host)), index)
     if transport == "stdio":
         server.run("stdio")
     else:
