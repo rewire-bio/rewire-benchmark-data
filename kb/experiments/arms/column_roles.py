@@ -4,12 +4,17 @@ On the dev gold, giving every cell of a column the same result / not-result labe
 98.9% of table cells (1,174 columns in 135 tables), so the model is asked about columns, not cells.
 One call per table shows the header rows and the first data rows. Cells in columns the model calls
 `result` are emitted from the pre-pass grid, with the model's metric and unit; nothing else is.
+
+A paper can print one table many times over, cut into a file for each thing measured (856 files of
+one supplement, a table per protein). Tables with the same header rows over the same columns are
+one shape; once a shape repeats `same_shape` times, the first table of it is asked and its answer
+stands for the rest.
 """
 from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import llm
@@ -20,7 +25,7 @@ MODELS = ["claude-opus-5-5"]
 PROMPT = "prompts/column_roles.md"
 PARTS = (grid_cells,)
 HERE = Path(__file__).resolve().parents[1]
-DEFAULTS = {"sample_rows": 8, "max_cell_chars": 60}
+DEFAULTS = {"sample_rows": 8, "max_cell_chars": 60, "same_shape": 12}
 ROLES = ["result", "setting", "count", "identifier", "other"]
 
 SCHEMA = {
@@ -77,15 +82,31 @@ def render(cells: list[dict], cfg: dict) -> tuple[str, list[str]]:
     return "\n".join(lines), sorted(data_cols, key=column_order)
 
 
+def shape(cells: list[dict], cfg: dict) -> tuple | None:
+    """What two tables must share for one answer to serve both: the columns that hold data and
+    the header rows above them, as shown to the model. None for a table with no header row: its
+    columns are told apart only by their values."""
+    text, data_cols = render(cells, {**cfg, "sample_rows": 0})
+    header = text.split("\n")[1:]
+    return (tuple(data_cols), tuple(header)) if any(h.strip() for h in header) else None
+
+
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
     cfg = {**DEFAULTS, **config}
     model = (config.get("models") or MODELS)[0]
     system = (HERE / PROMPT).read_text()
     roles: dict[tuple[str, str], dict] = {}
     earlier = pages.earlier_names(folder)
-    for key, cells in sorted(load_tables(prepass_dir).items()):
+    tables = sorted(load_tables(prepass_dir).items())
+    shapes = {key: shape(cells, cfg) for key, cells in tables}
+    often = {s for s, n in Counter(shapes.values()).items() if s and n >= cfg["same_shape"]}
+    stands: dict[tuple, list[dict]] = {}
+    for key, cells in tables:
         text, data_cols = render(cells, cfg)
         if not data_cols:
+            continue
+        if shapes[key] in stands:
+            roles.update({(key, col["column"]): col for col in stands[shapes[key]]})
             continue
         body = f"\nColumns to label: {', '.join(data_cols)}\n\n{text}"
         name = cells[0]["locator"]["file"]
@@ -95,9 +116,10 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         before = [f"Table: {key.replace(name, was, 1)}{body}"] if was else []
         content = [llm.named_text(f"Table: {key}{body}", f"Table: {keyed}{body}", before)]
         answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"), max_tokens=16000)
-        for col in (answer["data"] or {}).get("columns", []):
-            if col["column"] in data_cols:
-                roles[(key, col["column"])] = col
+        given = [col for col in (answer["data"] or {}).get("columns", []) if col["column"] in data_cols]
+        roles.update({(key, col["column"]): col for col in given})
+        if shapes[key] in often and given:
+            stands[shapes[key]] = given
     preds = []
     for p in grid_cells.extract(folder, prepass_dir, config):
         col = re.fullmatch(r"([A-Z]+)\d+|r\d+c(\d+)", p["address"])

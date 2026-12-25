@@ -218,6 +218,38 @@ def test_column_roles_emits_only_result_columns(tmp_path):
     assert [(p["address"], p["value"], p["metric"]) for p in preds] == [("r1c2", "0.91", "AUROC")]
 
 
+def test_tables_of_one_shape_are_asked_once_when_the_shape_repeats(tmp_path):
+    from arms import column_roles
+
+    def sheet(name, value, head="AUROC"):
+        cells = [grid_cell("header", "Model", 1, "A", kind="spreadsheet"), grid_cell("header", head, 1, "B", kind="spreadsheet"),
+                 grid_cell("stub", "DNABERT", 2, "A", kind="spreadsheet"), grid_cell("data", value, 2, "B", kind="spreadsheet")]
+        return [{**c, "locator": {**c["locator"], "sheet": name}} for c in cells]
+
+    def run(folder, sheets, config, answer=None):
+        folder.mkdir()
+        (folder / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for cells in sheets for c in cells))
+        (folder / "prepass.json").write_text(json.dumps({"floor": []}))
+        client = FakeClient(answer or {"columns": [{"column": "B", "role": "result", "metric": "AUROC", "unit": ""}]})
+        session = llm.Session(folder / "cache", 5.0, client)
+        preds = column_roles.extract(folder, folder, config, session=session, repeat=0)
+        return [(p["table_ref"], p["value"], p["metric"]) for p in preds], len(client.requests)
+
+    three = [sheet("P1", "0.91"), sheet("P2", "0.82"), sheet("P3", "0.73")]
+    wanted = [("s.xlsx!P1", "0.91", "AUROC"), ("s.xlsx!P2", "0.82", "AUROC"), ("s.xlsx!P3", "0.73", "AUROC")]
+    # A shape that repeats often enough is asked once and every table of it is read by that answer.
+    assert run(tmp_path / "often", three, {"same_shape": 3}) == (wanted, 1)
+    # Under the count each table is asked, as before.
+    assert run(tmp_path / "few", three, {})[1] == 3
+    # A table headed otherwise is not of the shape, and neither is one with no header row.
+    other = [*three, sheet("Q", "5", head="Layers")]
+    assert run(tmp_path / "other", other, {"same_shape": 3})[1] == 2
+    bare = [[c for c in cells if c["role"] != "header"] for cells in three]
+    assert run(tmp_path / "bare", bare, {"same_shape": 3})[1] == 3
+    # An answer that names no column stands for nothing: the next table is asked.
+    assert run(tmp_path / "empty", three, {"same_shape": 3}, {"columns": []}) == ([], 3)
+
+
 def test_column_roles_orders_sheet_columns(tmp_path):
     from arms import column_roles
     cells = [grid_cell("data", "1", 2, c, kind="spreadsheet") for c in ("AA", "B", "Z")]
