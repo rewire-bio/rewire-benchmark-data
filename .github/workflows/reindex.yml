@@ -70,9 +70,11 @@ jobs:
             aws s3 sync "s3://$R2_BUCKET/derived/$folder/" "$ROOT/derived/$folder/" \
               --exclude "*.parquet" --exclude "*.npy" --exclude "*/_tables.jsonl" \
               --endpoint-url "$ENDPOINT" --only-show-errors
-            before=$(cat "$ROOT/derived/$folder"/*/_index.jsonl 2>/dev/null | wc -l)
+            # Files the indexes name now. A folder with no index yet names none; an index names a file
+            # once for each time it was written.
+            before=$({ cat "$ROOT/derived/$folder"/*/_index.jsonl 2>/dev/null || true; } | { grep -o '"file": *"[^"]*"' || true; } | sort -u | wc -l)
             said=$(uv run pipeline reindex "$stage" --root "$ROOT")
-            echo "$stage ($folder): $before listed before; $said" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$stage ($folder): $before files listed before; $said" | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "${{ inputs.store }}" = "true" ]; then
               aws s3 sync "$ROOT/derived/$folder" "s3://$R2_BUCKET/derived/$folder/" \
                 --exclude "*" --include "*/_index.jsonl" \
