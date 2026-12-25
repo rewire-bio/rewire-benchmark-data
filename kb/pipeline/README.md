@@ -58,9 +58,12 @@ PIPELINE_TAGGER=gliner:urchade/gliner_medium-v2.1 uv run pipeline run --all --to
 uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
 ```
 
-On GitHub the `Mentions pass` workflow (`.github/workflows/mentions.yml`) does both for the papers
+On GitHub the `Corpus passes` workflow (`.github/workflows/corpus.yml`) does both for the papers
 it is given: it installs the tagger, runs the stages up to `mentions` with no model key and no PDF
-table reader, and stores only the mentions, the count (`derived/entities/<run>/`) and the run report.
+table reader, and stores the corpus (each paper's structure output, rules C1 to C6 of the
+specification), the mentions, the count (`derived/entities/<run>/`) and the run report in the private
+bucket. The archive build starts it for the papers it files; by hand it does the papers with no
+stored output, or with `again` every paper at the current version of each stage.
 
 `pipeline serve` answers the same questions one name at a time (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the counted names with or without a record, `corpus_name` gives one name's
