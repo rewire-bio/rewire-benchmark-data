@@ -117,7 +117,7 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
     assert asked == ["PMC7", "PMC9"]
 
 
-def test_supplements_the_pipeline_reads_without_a_model_are_handed_on_when_asked(tmp_path: Path) -> None:
+def test_supplements_the_pipeline_reads_are_handed_on_when_asked(tmp_path: Path) -> None:
     def archive(request: str, folder: Path) -> dict:
         folder.mkdir(parents=True)
         names = ["article.xml", "supplement.xlsx", "supplement.pdf", "supplement-2.CSV", "data.zip", "movie.mp4"]
@@ -137,10 +137,10 @@ def test_supplements_the_pipeline_reads_without_a_model_are_handed_on_when_asked
     curate.collect(["PMC1"], tmp_path / "plain", archive)
     assert roles(tmp_path / "plain") == ["0"]
     curate.collect(["PMC1"], tmp_path / "more", archive, supplements=True)
-    assert roles(tmp_path / "more") == ["0", "1", "3"]  # not the PDF, the file over the size cap or the film
+    assert roles(tmp_path / "more") == ["0", "1", "2", "3"]  # not the file over the size cap or the film
     # the files fetched before are looked at again when supplements are asked for later
     curate.collect(["PMC1"], tmp_path / "plain", lambda *a: 1 / 0, supplements=True)
-    assert roles(tmp_path / "plain") == ["0", "1", "3"]
+    assert roles(tmp_path / "plain") == ["0", "1", "2", "3"]
 
 
 def test_a_full_listing_in_a_supplement_is_left_out_of_the_database(tmp_path: Path) -> None:
@@ -262,8 +262,8 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
     args = ["curate", "--schema", "s.json", "--model", "fake:reader"]
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "a")]) == 0
     assert "the report" in capsys.readouterr().out and cli.os.environ["PIPELINE_ROWS"] == "fake:reader"
-    assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--supplements"]) == 1
-    assert asked == [False, True]
+    assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--no-supplements"]) == 1
+    assert asked == [True, False]
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "c"), "--figures"]) == 0
     assert asked[-1] and cli.os.environ.pop("LLM_PROVIDER") == "subscription"
