@@ -171,6 +171,9 @@ def alone(extraction: Extraction, links: BaseModel | None, cast: Cast) -> tuple[
     exactly one own system that is no variant of another, and no value of a table or figure names
     any system (none holds a cast member, the link stage found no record and read no name for any
     of them), the values are that system's. They link as the paper's other values of that system do.
+    A value the link stage did put under that system's record names no other system either, and a
+    reading that took a label the cast refused for the subject ("Training": a cohort) named none: such
+    a value is written under the system, not as a configuration of it called "Training".
     A table in which some row names a system is left as it is: its other rows are something else."""
     own = [m for m in cast.members if m.own and not m.variant_of.strip()]
     if not isinstance(links, Links) or len(own) != 1:
@@ -180,10 +183,34 @@ def alone(extraction: Extraction, links: BaseModel | None, cast: Cast) -> tuple[
     decided = {d.pred_id: d for d in links.decisions}
     refused = refused_by(cast)
 
+    def refused_subject(record: Any) -> bool:
+        """The value's reading took for the subject a label the cast refused ("Training": a cohort)."""
+        subject = casting.squash(record.system or "") if (record.model_extra or {}).get("reading") else ""
+        return bool(subject) and subject in refused
+
+    def unnamed(record: Any) -> bool:
+        """No label of the value holds a system of the cast, or its subject is no system."""
+        return bool(((record.model_extra or {}).get("cast") or {}).get("outside")) or refused_subject(record)
+
+    # the record the paper's other values of this system were linked to, when they agree on one;
+    # else the one record every linked value whose subject the cast refused was put under
+    of_lead = {
+        decided[r.pred_id].system
+        for r in extraction.records
+        if r.pred_id in decided and decided[r.pred_id].system and lead in [names.held(str(x)) for x in r.labels]
+    }
+    described = {
+        decided[r.pred_id].system
+        for r in extraction.records
+        if r.pred_id in decided and decided[r.pred_id].system and refused_subject(r)
+    }
+    record_id = next(iter(of_lead)) if len(of_lead) == 1 else next(iter(described)) if len(described) == 1 else None
+
     def nameless(record: Any) -> bool:
         d = decided.get(record.pred_id)
-        outside = ((record.model_extra or {}).get("cast") or {}).get("outside")
-        return bool(outside and d is not None and not d.system and not named_in(d, refused))
+        if d is None or not unnamed(record) or named_in(d, refused):
+            return False
+        return not d.system or d.system == record_id
 
     places: dict[tuple[str, str], bool] = {}
     for record in extraction.records:
@@ -192,13 +219,6 @@ def alone(extraction: Extraction, links: BaseModel | None, cast: Cast) -> tuple[
     taken = {r.pred_id for r in extraction.records if places.get(place_of(r) or ("", ""))}
     if not taken:
         return extraction, links
-    # the record the paper's other values of this system were linked to, when they agree on one
-    of_lead = [
-        decided[r.pred_id].system
-        for r in extraction.records
-        if r.pred_id in decided and decided[r.pred_id].system and lead in [names.held(str(x)) for x in r.labels]
-    ]
-    record_id = of_lead[0] if len(set(of_lead)) == 1 else None
     why = "no label of the table or figure names a system; the paper's one own system"
     records = [
         r.model_copy(update={"system": lead, "labels": [lead, *r.labels], "cast": {"member": lead, "alone": True}})

@@ -2002,3 +2002,18 @@ def test_a_figure_that_names_no_system_reports_the_papers_one_own_system():
     lone = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) for d in read.decisions]})
     assert [f["pred_id"] for f in records.unlisted(held, lone, knowing)[1]] == ["a", "b", "d", "e"]
     assert records.unlisted(held, lone, cast)[1] == []
+    # a reading that took a refused label for the subject, linked to the system's record by what the
+    # paper says of it: the value is the system's, and so are the unlinked values of the same figure
+    told = [
+        value("a", ["Training", "Sensitivity"], "Figure 2", system="Training", reading={"concept": "sensitivity"}),
+        value("b", ["Validation", "Sensitivity"], "Figure 2"),
+        value("f", ["Other", "Sensitivity"], "Figure 3", system="Other", reading={"concept": "sensitivity"}),
+    ]
+    told = records.casting.applied(Extraction(work_id="doi:10.1/x", extractor_version="v", records=told), cast)
+    refusing = cast.model_copy(update={"not_systems": {"Training": "a cohort, not a system"}})
+    put = [{"pred_id": "a", "labels": [], "system": "model-ournet"}, {"pred_id": "b", "labels": []},
+           {"pred_id": "f", "labels": [], "system": "model-other"}]  # fmt: skip
+    put = Links(work_id="doi:10.1/x", paper="p", matcher="resolve", decisions=put)
+    out, linked_ = records.alone(told, put, refusing)
+    assert [(r.pred_id, r.system) for r in out.records] == [("a", "OurNet"), ("b", "OurNet"), ("f", "Other")]
+    assert [d.system for d in linked_.decisions] == ["model-ournet", "model-ournet", "model-other"]
