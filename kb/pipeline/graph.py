@@ -110,8 +110,9 @@ def build(schema: Schema, papers: list[Rows], works: Iterable[dict[str, Any]] = 
                             "statements": str(len(paper.rows))})  # fmt: skip
     for (kind, _), entry in sorted(found.items()):
         made = entity_id(kind, entry["name"])
+        stated = str(len(held.get(made, ())))
         out["entity"].append({"entity_id": made, "kind": kind, "name": entry["name"],
-                              "works": str(len(entry["papers"])), "statements": str(len(held.get(made, ())))})  # fmt: skip
+                              "works": str(len(entry["papers"])), "statements": stated})  # fmt: skip
     for group in same:
         for name in group["names"][1:]:
             out["mapping"].append({"subject": entity_id(group["kind"], name), "predicate": SAME,
@@ -135,7 +136,9 @@ def loose(tables: Tables) -> list[str]:
             for column, value in row.items():
                 if column.endswith("_entity") and value and value not in things:
                     out.append(f"{name} {row['statement_id']}: {column} {value}")
-    out += [f"evidence: statement {e['statement_id']}" for e in tables["evidence"] if e["statement_id"] not in statements]
+    out += [
+        f"evidence: statement {e['statement_id']}" for e in tables["evidence"] if e["statement_id"] not in statements
+    ]
     out += [f"mapping {m['subject']}: object {m['object']}" for m in tables["mapping"] if m["object"] not in things]
     return out
 

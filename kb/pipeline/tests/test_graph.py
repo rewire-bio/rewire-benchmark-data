@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 from kb.pipeline import graph
@@ -41,41 +40,55 @@ def test_rule_a_statement_keeps_its_id_whatever_the_order_of_the_papers_and_a_jo
     works = [{"work_id": "doi:10.1/a", "title": "A paper", "kind": "paper", "files": [{"sha256": FILE}]}]
     made = graph.build(schema, papers, works, same)
     again = graph.build(schema, papers[::-1], works, same)
-    assert made == again and set(made) == set(graph.TABLES)
-    assert all(set(row) == set(graph.TABLES[name]) for name, rows in made.items() for row in rows)
-    ids = [s["statement_id"] for s in made["statement"]]
+    names = graph.columns(schema)
+    assert made == again and set(made) == set(names) and graph.loose(made) == []
+    assert all(set(row) <= set(names[name]) for name, rows in made.items() for row in rows)
+    stated = made["statement_score"]
+    ids = [s["statement_id"] for s in stated]
     assert len(set(ids)) == 4 and ids[3] == ids[2] + "#2"  # two rows read from the same places are told apart
     assert made["work"] == [
         {"work_id": "doi:10.1/a", "title": "A paper", "kind": "paper", "files": "1", "statements": "1"},
         {"work_id": "doi:10.1/b", "title": "", "kind": "", "files": "0", "statements": "3"},
     ]
-    assert [(e["entity_id"], e["name"], e["works"], e["statements"]) for e in made["entity"]] == [
-        ("dataset/setf", "Set F", "1", "2"), ("tool/toola", "Tool A", "2", "4"),
-    ]  # fmt: skip
-    assert made["mapping"] == [{"subject": "tool/ta", "predicate": "same_as", "object": "tool/toola", "confidence": "",
+    assert made["entity"] == [
+        {"entity_id": "dataset/setf", "kind": "dataset", "name": "Set F", "works": "1", "statements": "2"},
+        {"entity_id": "tool/toola", "kind": "tool", "name": "Tool A", "works": "2", "statements": "4"},
+    ]
+    assert made["mapping"] == [{"subject": "tool/ta", "predicate": "same_as", "object": "tool/toola",
                                 "method": "joining session", "reason": "its short form"}]  # fmt: skip
-    first = made["statement"][0]
-    assert (first["work_id"], json.loads(first["fields"])) == (
-        "doi:10.1/a", {"tool": "Tool A", "value": "0.9"},
-    )  # fmt: skip
-    lines = [e for e in made["evidence"] if e["statement_id"] == first["statement_id"]]
-    assert [(e["field"], e["value"], e["number"], e["entity_id"], e["read_from"], e["selector"]) for e in lines] == [
-        ("tool", "Tool A", "", "tool/toola", "table", "cell=2,1"), ("value", "0.9", "0.9", "", "table", "cell=2,2"),
+    assert stated[0] == {"statement_id": ids[0], "work_id": "doi:10.1/a", "source_table": "t1", "tool": "Tool A",
+                         "tool_entity": "tool/toola", "value": "0.9", "value_number": "0.9"}  # fmt: skip
+    assert (stated[1]["tool"], stated[1]["tool_entity"]) == ("TA", "tool/toola")  # the printed name is kept
+    lines = [e for e in made["evidence"] if e["statement_id"] == ids[0]]
+    assert [(e["schema_table"], e["field"], e["value"], e["read_from"], e["selector"]) for e in lines] == [
+        ("score", "tool", "Tool A", "table", "cell=2,1"), ("score", "value", "0.9", "table", "cell=2,2"),
     ]  # fmt: skip
     assert {e["read_from"] for e in made["evidence"] if not e["file"]} == {"reader"}
-    assert graph.build(schema, papers)["mapping"] == [] and len(graph.build(schema, papers)["entity"]) == 3
+    alone = graph.build(schema, papers)
+    assert alone["mapping"] == [] and len(alone["entity"]) == 3
+    alone["statement_score"][0].update(work_id="doi:10.1/z", tool_entity="tool/none")
+    alone["evidence"][0]["statement_id"] = "st:none"
+    alone["mapping"].append({"subject": "tool/x", "object": "tool/gone"})
+    assert graph.loose(alone) == [
+        f"statement_score {ids[0]}: work doi:10.1/z", f"statement_score {ids[0]}: tool_entity tool/none",
+        "evidence: statement st:none", "mapping tool/x: object tool/gone",
+    ]  # fmt: skip
 
 
 def test_rule_every_address_of_the_evidence_is_read_from_the_archived_file(tmp_path: Path) -> None:
     schema, papers = run()
     made = graph.build(schema, papers)
     checked = graph.check(made, {FILE: CSV}.get)
-    assert checked == {"addresses": 4, "resolve": 4, "wrong": [], "without_address": 6}
+    assert checked == {"addresses": 4, "resolve": 4, "wrong": [], "without_address": 6,
+                       "without_address_by_read": {"reader": 6}}  # fmt: skip
     assert graph.check(made, lambda sha256: None)["wrong"][0][2] == "the file is not held"
     changed = graph.check(made, lambda sha256: CSV.replace(b"0.9", b"0.8"))
-    assert changed["resolve"] == 3 and changed["wrong"][0][1:] == ("value", "prints '0.8', not '0.9'")
-    made["evidence"][0]["selector"] = "cell=9,9"
+    assert changed["resolve"] == 3 and [w[1:] for w in changed["wrong"]] == [("value", "prints '0.8', not '0.9'")]
+    moved = next(e for e in made["evidence"] if e["selector"] == "cell=2,1")
+    moved["selector"] = "cell=9,9"
     assert "Unresolved" in graph.check(made, {FILE: CSV}.get)["wrong"][0][2]
     held = graph.write(made, tmp_path / "graph")
-    assert held == {"work": 2, "entity": 3, "statement": 4, "evidence": 10, "mapping": 0}
-    assert sorted(p.name for p in (tmp_path / "graph").iterdir()) == sorted(f"{name}.parquet" for name in graph.TABLES)
+    assert held == {"work": 2, "entity": 3, "evidence": 10, "mapping": 0, "statement_score": 4, "statement_tool": 0}
+    assert sorted(p.name for p in (tmp_path / "graph").iterdir()) == sorted(f"{name}.parquet" for name in held)
+    empty = graph.write(graph.build(schema, []), tmp_path / "none")
+    assert set(empty.values()) == {0} and (tmp_path / "none" / "statement_score.parquet").is_file()
