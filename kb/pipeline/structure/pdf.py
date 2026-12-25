@@ -30,6 +30,7 @@ CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?Table\s*S?\d+", 
 MIN_ROWS = 3
 MAX_RUN = 30
 MAX_FOUND = 40
+OPENING = "([\u00b1"  # what the second line of a value starts with: its interval or spread
 NEAR = 15.0  # points a cell may sit from its row's or column's middle
 RECT = re.compile(r"page=(\d+)&viewrect=([\d.]+),([\d.]+),([\d.]+),([\d.]+)")
 
@@ -165,16 +166,23 @@ def runs(text: str, lines: list[list[Word]]) -> list[Box]:
             return
         steps = [(li, wi + 1)] if wi + 1 < len(lines[li]) else []
         left, right = got[0]["x0"] - 3, max(w["x1"] for w in got) + 3
+        if li + 1 < len(lines):
+            below = next((k for k, w in enumerate(lines[li + 1]) if left <= w["x0"] <= right), None)
+            steps += [(li + 1, below)] if below is not None else []
+        # A value's interval is printed in brackets centred under it, so it may start left of the
+        # value, and the row's own label may sit on a line between the two. Only a bracketed part is
+        # looked for this way: any word under any word would give a short label many places.
         high = got[-1]["bottom"] - got[-1]["top"]
         for down in (1, 2):
-            if li + down >= len(lines):
+            if li + down >= len(lines) or (
+                down == 2 and lines[li + 2][0]["top"] - got[-1]["bottom"] > high + LINE_SLACK
+            ):
                 break
-            # The rest of a cell is under what was read so far: a wrapped label starts under its
-            # first word, a value's interval is centred under the value. The row's own label may
-            # be printed on a line between the two, so the line after next counts when it is close.
-            if down == 2 and lines[li + 2][0]["top"] - got[-1]["bottom"] > high + LINE_SLACK:
-                break
-            steps += [(li + down, k) for k, w in enumerate(lines[li + down]) if w["x0"] <= right and w["x1"] >= left]
+            steps += [
+                (li + down, k)
+                for k, w in enumerate(lines[li + down])
+                if w["text"][:1] in OPENING and w["x0"] <= right and w["x1"] >= left and (li + down, k) not in steps
+            ]
         for a, b in steps:
             more = sofar + squash(lines[a][b]["text"])
             if target.startswith(more):
