@@ -66,6 +66,11 @@ specification), the mentions, the count (`derived/entities/<run>/`) and the run 
 bucket. The archive build starts it for the papers it files; by hand it does the papers with no
 stored output, or with `again` every paper at the current version of each stage.
 
+Outputs added to the bucket by anything but a pipeline run (a copy of the outputs another machine
+made) come without an index: a copied `_index.jsonl` would replace the bucket's. The `Stage indexes`
+workflow (`.github/workflows/reindex.yml`, by hand) then pulls the outputs of the stages it is given,
+runs `pipeline reindex` for each and puts back only the index files.
+
 `pipeline serve` answers the same questions one name at a time (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the counted names with or without a record, `corpus_name` gives one name's
 spellings, long forms, papers, printed sentences, records and the names and records spelled nearly
