@@ -8,7 +8,7 @@ One call per table shows the header rows and the first data rows. Cells in colum
 A paper can print one table many times over, cut into a file for each thing measured (856 files of
 one supplement, a table per protein). Tables with the same header rows over the same columns are
 one shape. Once a shape repeats `same_shape` times, its first `agreeing` tables are asked, and if
-they are answered alike that answer stands for the rest. Where they are not (sheets with one header
+they are answered alike (the same result columns with the same measures) the first answer stands for the rest. Where they are not (sheets with one header
 row whose measure is said by each sheet's name), every table of the shape is asked.
 
 A sheet that holds several tables under one another, parted by empty rows and each with its own
@@ -102,6 +102,13 @@ def shape(cells: list[dict], cfg: dict) -> tuple | None:
     return (tuple(data_cols), tuple(header)) if any(h.strip() for h in header) else None
 
 
+def used(answer: list[dict]) -> list[tuple[str, str]]:
+    """What of an answer reaches a value: the columns called results and the measure of each. Two
+    answers that differ only in what they call a column that is no result (a setting or other), or
+    in a unit one of them leaves out, say the same thing about the table."""
+    return sorted((col["column"], " ".join(col["metric"].lower().split())) for col in answer if col["role"] == "result")
+
+
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
     cfg = {**DEFAULTS, **config}
     model = (config.get("models") or MODELS)[0]
@@ -133,8 +140,8 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         if shapes[key] in often:
             said[shapes[key]].append(given)
             first = said[shapes[key]][: cfg["agreeing"]]
-            if given and len(first) == cfg["agreeing"] and all(a == given for a in first):
-                stands[shapes[key]] = given
+            if given and len(first) == cfg["agreeing"] and all(used(a) == used(first[0]) for a in first):
+                stands[shapes[key]] = first[0]
     part = {(grid_cells.table_key(c["locator"]), grid_cells.address_of(c["locator"])): key for key, cells in tables for c in cells}
     preds = []
     for p in grid_cells.extract(folder, prepass_dir, config):

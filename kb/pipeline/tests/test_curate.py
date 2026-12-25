@@ -249,10 +249,12 @@ def test_papers_are_collected_from_open_sources_without_a_model(tmp_path: Path, 
 def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkeypatch, capsys) -> None:
     asked: list[bool] = []
 
-    def fake(papers, schema, out, run, cap_usd, workers, wanted, supplements, supplement_rows, figures):
+    def fake(
+        papers, schema, out, run, cap_usd, workers, wanted, supplements, supplement_rows, figures, knowledge, index
+    ):
         out.mkdir()
         (out / "report.md").write_text("the report")
-        asked.append(supplements or figures)
+        asked.append(supplements or figures or bool(knowledge))
         return {"rows": int(papers.name == "some.txt")}
 
     monkeypatch.setattr(curate, "curate", fake)
