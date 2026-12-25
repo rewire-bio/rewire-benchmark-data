@@ -118,6 +118,10 @@ def end_to_end(works: list[Work], stages: list, report: RunReport, store: Store)
     def output(name: str, work: Work):
         stage = by_name[name]
         env = store.read(stage.folder, report.versions[name], work.work_id)
+        if env is None and name not in report.summary:
+            # a stage before the one the run started from was not run: the run used its newest
+            # stored output, whatever code made it, and that is the output to score
+            env = store.newest(stage.folder, work.work_id)
         return stage.output.model_validate(env.payload) if env and env.status == "ok" else None
 
     return e2e.score(works, output)
@@ -279,6 +283,11 @@ def main(argv: list[str] | None = None) -> int:
         default=curate.SUPPLEMENT_ROWS,
         help="a supplementary table that gives more rows than this is left out of the database; 0 keeps all",
     )
+    cur.add_argument(
+        "--figures",
+        action="store_true",
+        help="also read the values each paper's figures print and fit them to the schema (about 90 s a paper)",
+    )
     base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
     base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
@@ -373,9 +382,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "curate":
         os.environ.setdefault("PIPELINE_ROWS", args.model)
+        if args.figures:  # the figure reader takes the same sign-in as the reader of tables
+            os.environ.setdefault("LLM_PROVIDER", "subscription")
         done = curate.curate(
             args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
-            supplements=args.supplements, supplement_rows=args.supplement_rows,
+            supplements=args.supplements, supplement_rows=args.supplement_rows, figures=args.figures,
         )  # fmt: skip
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())

@@ -655,3 +655,16 @@ def test_a_printed_number_is_also_stored_as_a_number(tmp_path: Path, schema_file
     database.write(schema, [one], tmp_path / "n.sqlite")
     held = sqlite3.connect(tmp_path / "n.sqlite").execute("select value, value_number, value_spread from score")
     assert held.fetchall() == [("0.90 \u00b1 0.02", 0.9, 0.02), (None, None, None)]
+
+
+def test_a_caption_cut_at_its_first_line_is_shown_whole() -> None:
+    class Passage:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    passages = [Passage("Results on the test"), Passage("Table 2 shows  results on the Corpus A to B task. More.")]
+    cut = blocks.Sheet("t2", "Table 2", "Table 2 shows results on the Corpus", "", [["a"]])
+    assert fit.whole(cut, passages).caption == passages[1].text and fit.whole(cut, passages).rows == [["a"]]
+    for kept in ("Table 9: other", "", passages[1].text):
+        sheet = blocks.Sheet("t2", "Table 2", kept, "", [])
+        assert fit.whole(sheet, passages) is sheet

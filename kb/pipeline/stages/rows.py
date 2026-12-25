@@ -125,7 +125,7 @@ class RowsStage(Stage):
         try:
             fits = fit.fit_tables(
                 title,
-                [s if s.id in loose else blocks.Sheet.of(s) for s in sheets],
+                [s if s.id in loose else fit.whole(blocks.Sheet.of(s), document.passages) for s in sheets],
                 store_space.space(document),
                 runner,
                 self.schema,

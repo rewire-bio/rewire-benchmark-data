@@ -167,6 +167,11 @@ def test_locators_groups_and_dropped_values():
     vocab = records.Vocab()
     assert vocab.heading("  ") is None
     assert records.system_label({"labels": ["AUROC"], "system": None}, vocab) == ""
+    # the subject a table reading named stands, though it reads as a metric's short name
+    read = {"labels": ["SP", "Protenix predicted complexes", "AUROC"], "system": "SP", "reading": {"subject": "row"}}
+    assert records.system_label(read, vocab) == "SP"
+    assert records.system_label({**read, "reading": None}, vocab) == "Protenix predicted complexes"
+    assert records.system_label({**read, "system": "0.5"}, vocab) != "0.5"  # a number is no subject
     doc = {"work_id": "doi:10.1/y", "extractor_version": "abc", "records": [
         figure, text, cell, pred("d1", "0.9", ["Net", "AUROC"]), pred("d2", "0.8", ["Net", "AUROC"]),
         pred("n", "n/a", ["Net", "AUROC"]), pred("s", "0.4", ["AUROC"], system=None),
@@ -643,6 +648,7 @@ def test_the_label_that_states_the_system_the_link_stage_read_is_written_not_the
     assert got == {"p1": "kmer", "p2": "motif", "p3": "Set B", "p4": "Set B"}
     assert out["counts"]["system_label_from_reading"] == 2
     assert records.read_label({"labels": ["a  B"]}, "A b") == "a  B" and records.read_label({"labels": ["a"]}, "") == ""
+    assert records.read_label({"labels": ["Glide_SP"]}, "Glide SP") == "Glide_SP"
 
 
 def test_a_value_with_no_system_label_takes_the_system_the_link_stage_read():
