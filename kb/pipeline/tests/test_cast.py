@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import types
+from pathlib import Path
 
 import pytest
 
@@ -300,3 +301,74 @@ def test_the_data_a_paper_reports_on_is_listed_when_asked_for(ctx, tmp_path, mon
         casting.DATA_HINTED
         not in casting.data_task("T", [], cast.store_space.space(inputs["structure"].document)).system
     )
+
+
+def test_a_name_can_be_looked_up_in_other_papers_readings(ctx, tmp_path, monkeypatch):
+    import asyncio
+
+    from kb.pipeline.agent import elsewhere
+    from kb.pipeline.agent.tools import Transcript
+
+    assert elsewhere.root({}) is None and elsewhere.setting({}) == {}
+    assert elsewhere.root({elsewhere.ENV: " /r "}) == Path("/r") and elsewhere.setting({elsewhere.ENV: "/r"})
+    member = {"name": "ESM-2", "printed": ["ESM2 (650M)", " "], "what": "protein language model"}
+    davis = {"name": "Davis", "kind": "benchmark", "what": "kinases"}
+    outputs = [
+        ("p1", "cast", {"members": [member], "not_systems": {"Davis": "a dataset"}}),
+        ("p2", "cast", {"members": [{"name": "esm 2"}], "data": [davis]}),
+        ("p3", "cast", {"not_systems": {"ESM-2": "an embedding input, not evaluated"}, "data": [{"name": "KIBA"}]}),
+        ("p3", "link", {"decisions": [
+            {"labels": ["ESM-2", "AUC"], "system": "model-esm2"},
+            {"labels": ["row 1"], "named": "ESM-2", "system": "model-esm2"},
+            {"labels": ["ESM-2"], "system": None},
+        ]}),
+        ("p4", "extract", {"records": []}),
+    ]  # fmt: skip
+    seen = elsewhere.Seen(outputs)
+    assert seen.look("esm-2", but="p9") == [
+        "listed as a system in 2 other papers: protein language model",
+        "linked to a system record of the store in 1 other paper: model-esm2",
+        "refused as a system in 1 other paper: an embedding input, not evaluated",
+    ]
+    # the paper in hand never sees its own earlier run
+    assert seen.look("ESM-2", but="p3") == ["listed as a system in 2 other papers: protein language model"]
+    assert seen.look("Davis", but="p9") == [
+        "listed as data (benchmark) in 1 other paper: kinases",
+        "refused as a system in 1 other paper: a dataset",
+    ]
+    assert seen.look("KIBA", but="p9") == ["listed as data (dataset) in 1 other paper"]
+    assert seen.look("Nothing", but="p9") == ["No other paper's reading holds 'Nothing'."]
+    assert seen.key() == elsewhere.Seen(outputs).key() != elsewhere.Seen(outputs[:1]).key()
+
+    transcript = Transcript()
+    answer = asyncio.run(elsewhere.lookup(seen, "p9", transcript).handler({"name": "KIBA"}))
+    assert answer["content"][0]["text"] == "listed as data (dataset) in 1 other paper" and transcript.used(
+        elsewhere.TOOL
+    )
+
+    # the session that lists systems gets the tool, a line of its prompt and another key
+    monkeypatch.setattr(casting, "workspace_tools", lambda *a, **k: [])
+    space = types.SimpleNamespace(key=lambda: "k")
+    plain, looked = casting.task("T", ["A"], space, True), casting.task("T", ["A"], space, True, (seen, "p9"))
+    assert elsewhere.TOOL not in [t.name for t in plain.tools] and "elsewhere" not in plain.extra
+    assert elsewhere.TOOL in [t.name for t in looked.tools] and looked.extra["elsewhere"] == seen.key()
+    assert looked.system.endswith(elsewhere.PROMPT) and plain.system + elsewhere.PROMPT == looked.system
+
+    # the stage: the switch is in the version, and the root's readings reach the sessions
+    monkeypatch.setenv(cast.ENV, "local:m")
+    stage = cast.CastStage()
+    off = stage.version()
+    monkeypatch.setenv(elsewhere.ENV, str(tmp_path))
+    assert stage.settings()["elsewhere"] is True and stage.version() != off
+    assert "elsewhere.py" in {f.name for f in stage.code_files()}
+    got = {}
+
+    def cast_of(*args):
+        got["seen"] = args[-1]
+        return Cast(work_id="w")
+
+    monkeypatch.setattr(cast.cast, "cast_of", cast_of)
+    ctx.settings["elsewhere"] = lambda root: (root, seen)
+    inputs, _ = read_inputs()
+    stage.run(make_work(), inputs, ctx)
+    assert got["seen"] == (tmp_path, seen)

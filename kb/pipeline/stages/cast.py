@@ -4,6 +4,9 @@ Input: the structured document, the extraction and the table readings. Output: t
 (kb/pipeline/agent/cast.py): each system with its spellings, whether it is the paper's own, and
 what it is. The records stage holds each value against it (`cast.applied`).
 
+PIPELINE_ELSEWHERE=<root> gives the sessions that list systems a lookup into what the stored runs
+of other papers under that root made of a name (kb/pipeline/agent/elsewhere.py).
+
 The stage is off unless PIPELINE_CAST=<provider>:<model> names the agent that lists; off, its
 output holds no member and the stages after it run as they did before.
 
@@ -20,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import legacy, readings
-from kb.pipeline.agent import cast, harness, step, store_space
+from kb.pipeline.agent import cast, elsewhere, harness, step, store_space
 from kb.pipeline.contracts import Cast, EvalResult, Extraction, Reading, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
 
@@ -68,11 +71,12 @@ class CastStage(Stage):
         agent = chosen()
         if not agent:
             return {}
-        return {"caster": ":".join(agent), **({"data": True} if with_data() else {})}
+        return {"caster": ":".join(agent), **({"data": True} if with_data() else {}), **elsewhere.setting()}
 
     def code_files(self) -> list[Path]:
         on = [Path(cast.__file__), cast.PROMPT, Path(readings.__file__)] if chosen() else []
-        return [Path(__file__), *on, *([cast.DATA_PROMPT] if on and with_data() else [])]
+        looked = [Path(elsewhere.__file__)] if on and elsewhere.root() else []
+        return [Path(__file__), *on, *([cast.DATA_PROMPT] if on and with_data() else []), *looked]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Cast:
         agent = chosen()
@@ -95,6 +99,7 @@ class CastStage(Stage):
                 runner,
                 ":".join(agent),
                 with_data(),
+                ctx.settings.get("elsewhere", elsewhere.stored)(root) if (root := elsewhere.root()) else None,
             )
         except harness.BudgetExceeded as stop:
             raise Stop(str(stop)) from stop

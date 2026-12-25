@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from kb.pipeline.agent import elsewhere
 from kb.pipeline.agent.blocks import READING, squash
 from kb.pipeline.agent.harness import Runner, Task
 from kb.pipeline.agent.tools import Transcript, workspace_tools
@@ -168,7 +169,9 @@ def data_task(title: str, hinted: list[str], space: Workspace) -> Task:
     )
 
 
-def task(title: str, labels: list[str], space: Workspace, seeded: bool) -> Task:
+def task(
+    title: str, labels: list[str], space: Workspace, seeded: bool, seen: tuple[elsewhere.Seen, str] | None = None
+) -> Task:
     """One session that lists the cast. Its answers are {"kind": "member", "member": a Member as a
     dict}, one per name (a second call under a name replaces the first), and for a seeded session
     {"kind": "removed", "label", "reason"}."""
@@ -207,12 +210,14 @@ def task(title: str, labels: list[str], space: Workspace, seeded: bool) -> Task:
         return said("Recorded.")
 
     reading = [t for t in workspace_tools(space, [], [], "", [], transcript=transcript) if t.name in READING]
+    if seen:  # what other papers' readings made of a name (PIPELINE_ELSEWHERE), this paper left out
+        reading.append(elsewhere.lookup(*seen, transcript))
     return Task(
-        PROMPT.read_text() + (SEEDED if seeded else HINTED),
+        PROMPT.read_text() + (SEEDED if seeded else HINTED) + (elsewhere.PROMPT if seen else ""),
         "\n".join([f"Paper: {title}", "", *labels]),
         [*reading, member, *([removed] if seeded else [])],
         answers,
-        {"workspace": space.key()},
+        {"workspace": space.key(), **({"elsewhere": seen[0].key()} if seen else {})},
         NUDGE,
         [],
         transcript,
@@ -250,19 +255,20 @@ def joined(lists: list[list[Member]]) -> list[Member]:
 
 
 def cast_of(
-    work_id: str, title: str, extraction: Extraction, space: Workspace, runner: Runner, caster: str, data: bool = False
+    work_id: str, title: str, extraction: Extraction, space: Workspace, runner: Runner, caster: str, data: bool = False,
+    seen: elsewhere.Seen | None = None,
 ) -> Cast:  # fmt: skip
     """The paper's cast: the session seeded with the readings' subjects (when a table was read) and
     the one that reads the paper with every label as a hint, joined. `extraction` is the extraction
     as the table readings have it. With `data`, one more session lists the data the results were
-    measured on."""
+    measured on. With `seen`, the sessions that list systems may look a name up in other papers' readings."""
     asked: list[tuple[list[str], bool | None]] = [(seed, True) for seed in [subjects(extraction)] if seed]
     asked += [(hints(extraction), False), *([(conditions(extraction), None)] if data else [])]
 
     def one(ask: tuple[list[str], bool | None]) -> dict[str, Any]:
         if ask[1] is None:
             return runner.run(data_task(title, ask[0], space))
-        return runner.run(task(title, ask[0], space, ask[1]))
+        return runner.run(task(title, ask[0], space, ask[1], (seen, work_id) if seen else None))
 
     with ThreadPoolExecutor(max_workers=len(asked)) as pool:
         records = list(pool.map(one, asked))
