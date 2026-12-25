@@ -185,6 +185,58 @@ RECORDS_SCHEMA = {
 }
 
 
+EARLIER_SHOWN = 40
+EARLIER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "field": {"type": "string", "description": "table.field of the schema"},
+        "text": {"type": "string", "description": "only values that hold this text; leave out for the most common"},
+    },
+    "required": ["field"],
+}
+EARLIER = (
+    "\nOther papers have already been read into this schema. Under the grid you are shown the labels of this table "
+    "that an earlier paper gave a fuller name for, and earlier lists what they gave for a field (give text to "
+    "search it). They show how full a value is wanted (a name with its version or the part of it used, not the "
+    "short form a header prints) and how this collection names things. Earlier data is never "
+    "a source: every value you give must still be printed by this paper, so when an earlier value is fuller than "
+    "the header in front of you, look in the caption and the text for where this paper prints the fuller name.\n"
+)
+
+
+FULLER_SHOWN = 30
+WORD = re.compile(r"[^\W_]+")
+
+
+def fuller(table: blocks.Sheet, earlier: dict[str, dict[str, int]]) -> list[str]:
+    """Lines for the task: each label this table prints that an earlier paper's value holds whole
+    and says more than, with those fuller values. Numbers and one-letter labels are not labels."""
+    printed = {flat(c): c.strip() for row in table.rows for c in row}
+    printed |= {flat(table.caption): ""}
+    labels = {k: v for k, v in printed.items() if v and len(k) > 1 and not k[:1].isdigit() and WORD.search(k)}
+    lines = []
+    for field, values in earlier.items():
+        for key, label in sorted(labels.items()):
+            words = WORD.findall(key)
+            more = sorted(
+                (v for v in values if flat(v) != key and all(w in WORD.findall(flat(v)) for w in words)),
+                key=lambda v: (-values[v], v),
+            )
+            if more:
+                lines.append(f"- {field}: {label!r} here; earlier papers gave {', '.join(repr(v) for v in more[:5])}")
+    if not lines:
+        return []
+    head = "Labels of this table that earlier papers gave a fuller name for (find what this paper prints):"
+    return ["", head, *lines[:FULLER_SHOWN]]
+
+
+def digest(earlier: dict[str, dict[str, int]]) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(earlier, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def unsourced(region: Region, schema: Schema) -> list[str]:
     """The required fields of a region's schema table that the region gives no source for."""
     return [
@@ -199,6 +251,7 @@ def task(
     schema: Schema,
     schema_sha256: str,
     printed: Callable[[str], bool] = lambda text: True,
+    earlier: dict[str, dict[str, int]] | None = None,
 ) -> Task:
     """The session that fits one table. Its answers are {"kind": "table", ...} once and one
     {"kind": "region", "region": a Region as a dict} per accepted region."""
@@ -251,6 +304,19 @@ def task(
         return said("records", args, f"{'Replaced' if replaced else 'Recorded'} region {len(kept) + 1}.")
 
     reading = [t for t in workspace_tools(space, [], [], "", [], transcript=transcript) if t.name in blocks.READING]
+
+    @tool("earlier", "What papers already read gave for one field: its values, most papers first.", EARLIER_SCHEMA)
+    async def before(args: dict) -> dict:
+        field, text = str(args.get("field", "")), flat(str(args.get("text", "")))
+        held = (earlier or {}).get(field)
+        if held is None:
+            return said("earlier", args, f"No field {field!r}. Fields with earlier values: {', '.join(earlier or {})}")
+        found = [(v, n) for v, n in sorted(held.items(), key=lambda e: (-e[1], e[0])) if text in flat(v)]
+        shown = "\n".join(f"{v} ({n} papers)" if n > 1 else v for v, n in found[:EARLIER_SHOWN])
+        return said("earlier", args, shown or "No earlier value holds that text.")
+
+    if earlier:
+        reading = [*reading, before]
     prompt = "\n".join(
         [
             f"Paper: {title}",
@@ -259,14 +325,15 @@ def task(
             f"Footnotes: {(table.footnotes or '(none)')[: blocks.FOOTNOTE_CHARS]}",
             "",
             blocks.shown(rows),
+            *fuller(table, earlier or {}),
         ]
     )
     return Task(
-        PROMPT.read_text() + "\n" + schema.listing() + "\n",
+        PROMPT.read_text() + (EARLIER if earlier else "") + "\n" + schema.listing() + "\n",
         prompt,
         [*reading, whole, records],
         answers,
-        {"workspace": space.key(), "schema": schema_sha256},
+        {"workspace": space.key(), "schema": schema_sha256, **({"earlier": digest(earlier)} if earlier else {})},
         NUDGE,
         [],
         transcript,
@@ -283,12 +350,13 @@ def fit_tables(
     schema: Schema,
     schema_sha256: str,
     where: Callable[[str, str], str | None] = lambda text, table: "",
+    earlier: dict[str, dict[str, int]] | None = None,
 ) -> list[Fit]:
     """One session per table, `blocks.AT_ONCE` at a time; the fits come back in the tables' order.
     `where` says where the store prints a text (`printed_in`): a text it finds nowhere is refused."""
 
     def one(table: blocks.Sheet) -> Fit:
-        made = task(title, table, space, schema, schema_sha256, lambda text: where(text, table.id) is not None)
+        made = task(title, table, space, schema, schema_sha256, lambda text: where(text, table.id) is not None, earlier)
         record = runner.run(made)
         answers = record["answers"]
         whole = next((a for a in answers if a["kind"] == "table"), {})

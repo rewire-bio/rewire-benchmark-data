@@ -311,6 +311,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="with --schema: also fit the values the extraction read from figures and from tables with no stored cells",
     )
+    run.add_argument(
+        "--earlier",
+        type=Path,
+        help="with --schema: a root whose stored rows of the schema, of other papers, the reader may look at",
+    )
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
     run.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for paid model calls in this run")
@@ -425,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write("".join(f"{s}\n" for s in ids))
         return 0
     if args.schema:
-        stages.append(RowsStage(args.schema, figures=args.figures, text=args.text))
+        stages.append(RowsStage(args.schema, figures=args.figures, text=args.text, earlier=args.earlier))
         if args.start == "rows" or args.schema_only:
             # a run of the rows stage alone needs only the stages it reads, and theirs
             needed = {"rows"}

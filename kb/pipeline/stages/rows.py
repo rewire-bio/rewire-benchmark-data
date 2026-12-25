@@ -51,10 +51,11 @@ class RowsStage(Stage):
     output = Rows
     needs = ("structure",)
 
-    def __init__(self, schema_file: Path, figures: bool = False, text: bool = False):
+    def __init__(self, schema_file: Path, figures: bool = False, text: bool = False, earlier: Path | None = None):
         self.schema_file = Path(schema_file)
         self.schema, self.schema_sha256 = schema_mod.load(self.schema_file)
         self.figures = figures
+        self.earlier = earlier  # a root whose stored rows of this schema, of other papers, the reader may look at
         self.text = text  # a paper whose tables gave no row is read for records its running text states
         if figures:
             # the values the extraction read from figures and from tables the store holds no cells
@@ -69,6 +70,7 @@ class RowsStage(Stage):
             **({"reader": ":".join(agent)} if agent else {}),
             **({"figures": True} if self.figures else {}),
             **({"text": True} if self.text else {}),
+            **({"earlier": fit.digest(self.given_earlier(""))} if self.earlier else {}),
         }
 
     def code_files(self) -> list[Path]:
@@ -131,6 +133,7 @@ class RowsStage(Stage):
                 self.schema,
                 self.schema_sha256,
                 where,
+                self.given_earlier(work.work_id),
             )
             for made, table in zip(fits, sheets, strict=True):
                 more, lost = fit.apply(made, table, self.schema, where, loose.get(table.id))
@@ -148,6 +151,20 @@ class RowsStage(Stage):
         return Rows(
             **named, reader=":".join(agent), fits=fits, rows=rows, dropped=dropped, cost_usd=round(runner.spent, 6)
         )
+
+    def given_earlier(self, work_id: str) -> dict[str, dict[str, int]] | None:
+        """For each text field of the schema, the values other papers' stored rows hold and in how many papers."""
+        if not self.earlier:
+            return None
+        from kb.pipeline import database
+
+        held: dict[str, dict[str, set[str]]] = {}
+        for paper in database.stored_rows(self.earlier, self.schema_sha256):
+            for row in paper.rows if paper.work_id != work_id else []:
+                for name, value in row.fields.items():
+                    if self.schema.tables[row.table].fields[name].type != "number":
+                        held.setdefault(f"{row.table}.{name}", {}).setdefault(value.value, set()).add(paper.work_id)
+        return {f: {v: len(w) for v, w in sorted(values.items())} for f, values in sorted(held.items())}
 
     def cost(self, output: BaseModel) -> float:
         return output.cost_usd if isinstance(output, Rows) else 0.0
