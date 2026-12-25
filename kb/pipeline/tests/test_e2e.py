@@ -186,7 +186,9 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
         return RecordBatch(work_id="w", records=[ev, *extra, BATCH.records[2]])
 
     assert trace(batch("c-new", [new_system("c-new")]), truths=truths)["linked"] == 1
-    assert trace(batch("c-new", [new_system("c-new", "m-bert")]), truths=truths)["linked"] == 0
+    # under a record the store already holds, the new system's own name must say what it is
+    assert trace(batch("c-new", [new_system("c-new", "m-bert")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", "m-bert", "- hit labels")]), truths=truths)["linked"] == 0
     made_parent = [new_system("c-new", "m-made"), new_system("m-made")]
     assert trace(batch("c-new", made_parent), truths=truths)["linked"] == 1
     assert trace(batch("m-bert", []), truths=truths)["linked"] == 0

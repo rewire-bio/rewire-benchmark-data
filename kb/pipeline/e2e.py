@@ -61,9 +61,13 @@ def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made
         return False
     if truth["status"] == "new":
         parents = [link["target_id"] for link in target.get("links") or [] if link["relation"] == "configuration_of"]
-        if target["id"] not in made or not all(p in made for p in parents):
+        if target["id"] not in made:
             return False
-        return names_agree(view, [target, *(view.records.get(p) or {} for p in parents)], truth["system"])
+        if all(p in made for p in parents):
+            return names_agree(view, [target, *(view.records.get(p) or {} for p in parents)], truth["system"])
+        # A new system hung under a record the store already holds ("VarNet-T" under VarNet) is the
+        # new system when its own name says so; the family's name alone does not count for it.
+        return names_agree(view, [target], truth["system"])
     return view.system(target) == truth["system"]
 
 
