@@ -273,6 +273,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also read each paper's supplementary spreadsheets, delimited and text files (not its PDFs)",
     )
+    cur.add_argument(
+        "--supplement-rows",
+        type=int,
+        default=curate.SUPPLEMENT_ROWS,
+        help="a supplementary table that gives more rows than this is left out of the database; 0 keeps all",
+    )
     base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
     base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
@@ -369,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.setdefault("PIPELINE_ROWS", args.model)
         done = curate.curate(
             args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
-            supplements=args.supplements,
+            supplements=args.supplements, supplement_rows=args.supplement_rows,
         )  # fmt: skip
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())

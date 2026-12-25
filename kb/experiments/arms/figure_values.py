@@ -23,7 +23,7 @@ PROMPT = "prompts/figure_values.md"
 PROMPTS = ("prompts/figure_grids.md",)
 PARTS = (pages, pdf_rules)
 HERE = Path(__file__).resolve().parents[1]
-DEFAULTS = {"x_tolerance": 1.0, "line_slack": 3, "dpi": 200, "ground": True, "vector_share": 0.5}
+DEFAULTS = {"x_tolerance": 1.0, "line_slack": 3, "dpi": 200, "ground": True, "vector_share": 0.8}
 
 SCHEMA = {
     "type": "object",
@@ -93,12 +93,18 @@ def titled(fig: dict) -> dict[str, str]:
 
 
 def grounded(values: list[dict], words: list[dict], cfg: dict) -> list[dict]:
-    """Keeps values found in the text layer when the figure is drawn as text; all of them otherwise."""
+    """Keeps a panel's values found in the text layer when the panel is drawn as text; all of them
+    otherwise. A figure can have one panel drawn as text and the next as an image, and a panel that
+    is an image still has some of its numbers elsewhere on the page, so each panel is judged alone
+    and only one whose values are nearly all in the text layer loses the rest as misread."""
     if not cfg["ground"] or not values:
         return values
     tokens = {pages.squash(w["text"]) for w in words}
-    found = [v for v in values if pages.squash(v["value"]) in tokens]
-    return found if len(found) >= cfg["vector_share"] * len(values) else values
+    panels: dict[str, list[bool]] = {}
+    for v in values:
+        panels.setdefault(v["panel"], []).append(pages.squash(v["value"]) in tokens)
+    as_text = {panel for panel, found in panels.items() if sum(found) >= cfg["vector_share"] * len(found)}
+    return [v for v in values if v["panel"] not in as_text or pages.squash(v["value"]) in tokens]
 
 
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:

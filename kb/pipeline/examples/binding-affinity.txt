@@ -1,0 +1,7 @@
+# protein-ligand binding affinity prediction: papers held in the archive, none of them a gold, held-back or tuning paper
+10.1021/acs.jcim.4c01116
+10.1021/acsomega.2c02822
+10.1177/11779322211030364
+10.3390/ijms21228424
+10.1021/acs.jcim.5c02481
+10.1002/prot.70061

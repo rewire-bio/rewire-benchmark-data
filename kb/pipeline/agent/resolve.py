@@ -162,7 +162,9 @@ def grouped(values: list[ExtractedValue], tables: dict[str, tuple[str, str]]) ->
     return groups
 
 
-def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple[tuple[str, str], str], dict]:
+def read_systems(
+    groups: dict, index: Index, title: str, ask: Ask, stated: dict[str, dict[str, list[str]]] | None = None
+) -> dict[tuple[tuple[str, str], str], dict]:
     """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper,
     and "where", the table it was read in.
     In each table the labels most values carry are asked, up to ASKED_PER_TABLE: a label on a
@@ -184,6 +186,10 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
             lines += [f"Question {n}: {label}", f"  a value printed there: {held[0].value}"]
             if with_it:
                 lines.append(f"  its other labels: {with_it}")
+            if under := (stated or {}).get(held[0].pred_id, {}).get(squash(label)):
+                # the table's reading took this label for the system and the table's other names
+                # for conditions ("structures predicted by Protenix"): the reader of one label is told
+                lines.append(f"  the table's reading: this label names what was measured, under: {'; '.join(under)}")
             said = getattr(held[0], "context", None)
             if said and key[0] != "store":
                 lines.append(f"  sentence: {cut(str(said), SENTENCE_CHARS)}")
@@ -242,12 +248,15 @@ def match_systems(
 def resolve_paper(
     values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
     known: tuple[str, ...] = (), match_names: Any = None, subjects: dict[str, str] | None = None,
+    stated: dict[str, dict[str, list[str]]] | None = None, cast: frozenset[str] = frozenset(),
 ) -> dict[str, dict[str, Any]]:  # fmt: skip
-    """`known` are the records other values of the paper are already linked to. A name search finds
+    """`stated` are the conditions a table reading gave a value, by its subject label; `cast` the
+    spellings of the systems the paper's cast lists.
+    `known` are the records other values of the paper are already linked to. A name search finds
     a record by its name, and a row called "Union" is not found under "Majority-vote consensus", so
     the paper's known systems are offered for every name."""
     tables = {value.pred_id: table_of(value, index) for value in values}
-    read = read_systems(grouped(values, tables), index, title, ask)
+    read = read_systems(grouped(values, tables), index, title, ask, stated)
     match_systems(read, paper, title, catalogue, records, ask, known, match_names)
     out: dict[str, dict[str, Any]] = {}
     for value in values:
@@ -262,7 +271,8 @@ def resolve_paper(
             out[value.pred_id] = {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
         if answer:
             choice = answer.get("choice")
-            if choice not in (None, "new") and bare_code(answer["system"], records.get(choice) or {}):
+            listed = squash(answer["system"]) in cast  # the paper's cast lists it as a system ("AF3")
+            if choice not in (None, "new") and not listed and bare_code(answer["system"], records.get(choice) or {}):
                 choice = "new"  # a fold or class code ("C5") matched to a record that nowhere carries it
             out[value.pred_id] = {
                 "system": choice if choice not in (None, "new") else None,
