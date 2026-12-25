@@ -431,3 +431,9 @@ def test_a_text_value_holds_one_number():
     assert [r["dataset"] for r in out[2:6]] == ["low", "high cohort", "", ""]
     assert [(r["system"], r["metric"]) for r in out[-4:-2]] == [("A", "sensitivity"), ("B", "precision")]
     assert [r["system"] for r in out[-2:]] == ["X, Y and Z"] * 2 and all(r["system"] == "A" for r in out[:-4])
+
+
+def test_article_text_reads_a_formula_as_printed(tmp_path):
+    math = '<math><semantics><mo>±</mo><annotation encoding="application/x-tex">\\pm</annotation></semantics></math>'
+    (tmp_path / "a.html").write_text(f'<html><head><meta charset="utf-8"></head><body><p>AUROC was 0.52 {math} 0.03.</p></body></html>')
+    assert text_results.article_text(tmp_path / "a.html") == "AUROC was 0.52 ± 0.03."

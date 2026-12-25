@@ -322,3 +322,22 @@ def test_a_file_with_no_telling_name_is_sniffed_from_its_bytes():
     assert read.kind_of("abc123", README) == "text" and read.kind_of("abc123", b"one, two\nthree\n") == "text"
     assert read.kind_of("abc123", b"\xff\xfe\x00") == "" and read.kind_of("abc123", b"a\x00b\n") == ""
     assert read.kind_of("abc123", b"\n\n") == ""
+
+
+def test_a_formula_is_read_as_printed_without_its_source():
+    math = (
+        '<math alttext="\\pm"><semantics><mo>±</mo>'
+        '<annotation encoding="application/x-tex">\\pm</annotation>'
+        '<annotation-xml encoding="MathML-Content"><csymbol>plus-or-minus</csymbol></annotation-xml>'
+        "</semantics></math>"
+    )
+    page = (
+        '<html><head><meta charset="utf-8"></head><body>'
+        f"<p>The score was 0.52 {math} 0.03 on the <!-- tooltip description -->test set, well above the baseline.</p>"
+        f"<table><tr><th>Model</th><th>AUC</th></tr><tr><td>A</td><td>0.52{math}0.03</td></tr></table>"
+        "</body></html>"
+    )
+    doc, held = one("p.html", page.encode())
+    assert [c.text for c in doc.tables[0].cells][-1] == "0.52±0.03"
+    assert any("0.52 ± 0.03 on the test set" in p.text for p in doc.passages)
+    assert store.check(doc, held.get) == []
