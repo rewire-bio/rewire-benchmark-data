@@ -8,6 +8,10 @@ The steps, each of which exists on its own and is only joined here:
 3. write    the rows as one SQLite file and one JSONL file per paper, and a report of what each
             paper gave and what failed
 
+With no schema file, step 2 first proposes one from the tables the papers print
+(`kb/pipeline/agent/propose.py`) and writes it to `<out>/schema.json`; edit that file and run again
+to fill the edited schema.
+
 Everything is kept under `<out>`, and a second run takes up where the first stopped: a paper
 already collected is not fetched again, and a stage output already stored is reused.
 """
@@ -31,6 +35,7 @@ COLUMNS = ("paper", "collected", "tables", "tables with records", "rows", "rows 
 
 Archive = Callable[[str, Path], dict[str, Any]]
 Run = Callable[[list[str]], int]
+Propose = Callable[[list[tuple[str, Any]], str, float], schema_mod.Schema | None]
 
 
 def requests(path: Path) -> list[str]:
@@ -127,13 +132,55 @@ def report(collected: list[dict[str, Any]], run: dict[str, Any], held: dict[str,
     return "\n".join(text) + "\n"
 
 
-def curate(papers: Path, schema_file: Path, out: Path, run: Run, archive: Archive = from_open_sources,
-           cap_usd: float = 5.0, workers: int = 1) -> dict[str, Any]:  # fmt: skip
-    """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`)."""
-    schema, sha = schema_mod.load(schema_file)
+def by_the_reader(papers: list[tuple[str, Any]], wanted: str, cap_usd: float) -> schema_mod.Schema | None:
+    """A schema proposed by the agent that reads tables (PIPELINE_ROWS)."""
+    from kb.pipeline import legacy
+    from kb.pipeline.agent import propose, step
+    from kb.pipeline.stages import rows
+
+    agent = rows.chosen()
+    if agent is None:
+        return None
+    return propose.propose(papers, step.runner(*agent, legacy.KB / "experiments/.cache/agent", cap_usd), wanted)
+
+
+def proposed(
+    out: Path, collected: list[dict[str, Any]], run: Run, wanted: str, propose: Propose, cap_usd: float
+) -> Path:
+    """The schema file of a run given none: `<out>/schema.json`, kept when it is there (a person may
+    have edited it), else proposed from the tables the collected papers print."""
+    path = out / "schema.json"
+    if path.is_file():
+        return path
+    from kb.pipeline.contracts import Structured
+    from kb.pipeline.store import Store
+
+    run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(out / "root"),
+         "--all", "--to", "structure", "--cap-usd", "0"])  # fmt: skip
+    stored = Store(out / "root")
+    papers = []
+    for paper in collected:
+        env = stored.newest("structure", paper["work_id"]) if paper["status"] == "archived" else None
+        if env is not None and env.status == "ok":
+            papers.append((paper["title"] or paper["work_id"], Structured.model_validate(env.payload).document))
+    schema = propose(papers, wanted, cap_usd) if any(d.tables for _, d in papers) else None
+    if schema is None:
+        raise SystemExit("no schema could be proposed: no collected paper prints a table, or no reader is set")
+    path.write_text(json.dumps(schema.model_dump(exclude_defaults=True), indent=1) + "\n")
+    return path
+
+
+def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
+           cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
+           propose: Propose = by_the_reader) -> dict[str, Any]:  # fmt: skip
+    """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
+    schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
     collected = collect(requests(papers), out, archive)
     root = out / "root"
+    if schema_file is None:
+        schema_file = proposed(out, collected, run, wanted, propose, cap_usd)
+    schema, sha = schema_mod.load(schema_file)
     if any(p["status"] == "archived" for p in collected):
         run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(root),
              "--all", "--schema", str(schema_file), "--schema-only", "--workers", str(workers),
@@ -143,5 +190,6 @@ def curate(papers: Path, schema_file: Path, out: Path, run: Run, archive: Archiv
     database.export(rows, out / "rows")
     text = report(collected, latest_report(root), held, out)
     (out / "report.md").write_text(text)
-    return {"database": str(out / f"{schema.name}.sqlite"), "report": str(out / "report.md"), **held,
+    return {"database": str(out / f"{schema.name}.sqlite"), "report": str(out / "report.md"),
+            "schema": str(schema_file), **held,
             "collected": sum(p["status"] == "archived" for p in collected), "asked": len(collected)}  # fmt: skip

@@ -8,10 +8,16 @@ from pathlib import Path
 
 from kb.pipeline import cli, curate
 from kb.pipeline import schema as schema_mod
+from kb.pipeline.agent import propose
+from kb.pipeline.agent.harness import Runner
 from kb.pipeline.contracts import Envelope, FieldValue, Row, Rows
+from kb.pipeline.stages import rows as rows_stage
 from kb.pipeline.store import Store
 from kb.pipeline.tests.conftest import Fake, make_work
-from kb.pipeline.tests.test_rows import SCHEMA
+from kb.pipeline.tests.test_agent import plain_server, result, scripted
+from kb.pipeline.tests.test_rows import SCHEMA, table_and_document
+
+__all__ = ["plain_server"]
 
 SHA = "a" * 64
 
@@ -72,7 +78,7 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
 
     done = curate.curate(papers, schema_file, out, run, archive=fetched)
     assert done == {"database": str(out / "scores.sqlite"), "report": str(out / "report.md"), "papers": 1, "rows": 1,
-                    "entities": 1, "collected": 3, "asked": 6}  # fmt: skip
+                    "entities": 1, "collected": 3, "asked": 6, "schema": str(schema_file)}  # fmt: skip
     # only the article files that were fetched are handed on, and a work found twice is listed once
     works = [json.loads(line) for line in (out / "works.jsonl").read_text().splitlines()]
     assert [(w["work_id"], [f["role"] for f in w["files"]]) for w in works] == [
@@ -125,7 +131,7 @@ def test_papers_are_collected_from_open_sources_without_a_model(tmp_path: Path, 
 
 
 def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkeypatch, capsys) -> None:
-    def fake(papers, schema, out, run, cap_usd, workers):
+    def fake(papers, schema, out, run, cap_usd, workers, wanted):
         out.mkdir()
         (out / "report.md").write_text("the report")
         return {"rows": int(papers.name == "some.txt")}
@@ -150,3 +156,93 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
     works.write_text(make_work("doi:10.1/a").model_dump_json() + "\n")
     run = ["run", "--works", str(works), "--all", "--schema", "s.json", "--schema-only", "--root", str(tmp_path / "r")]
     assert cli.main(run) == 0 and [s.calls for s in made] == [1, 1, 0, 1]
+
+
+def test_a_schema_is_proposed_from_the_tables_the_papers_print(tmp_path: Path) -> None:
+    _, document = table_and_document()
+    bare = document.model_copy(update={"tables": []})
+    papers = [("No tables", bare), ("A paper", document)]
+    shown = propose.shown(papers)
+    assert (
+        shown.index("Paper 1: A paper") < shown.index("Paper 2: No tables") and "(no table in the files read)" in shown
+    )
+    assert "Accuracy of callers" in shown and "rows in all)" in shown
+    bad = {**SCHEMA, "name": "Not A Name"}
+    script = [
+        ("schema", {"schema": bad}),
+        ("schema", {"schema": "{not json"}),
+        ("schema", {"schema": json.dumps(SCHEMA)}),
+    ]
+    seen: list = []
+    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=scripted(script, result(cost=0.0), seen))
+    made = propose.propose(papers, runner, "scores of tools")
+    assert made is not None and made.name == "scores" and list(made.tables) == ["score", "tool"]
+    assert [t.name for t in seen[0].mcp_servers["task"]["tools"]] == ["schema"]
+    task = propose.task(papers, "scores of tools")
+    assert task.prompt.startswith("What the person wants from these papers: scores of tools\n\n## Paper 1")
+    assert propose.task(papers).prompt.startswith("## Paper 1") and task.extra != propose.task(papers).extra
+    # a session that gives no schema proposes none
+    silent = Runner(tmp_path / "s", 0.0, "local", "glm-4.7-flash", query=scripted([], result(cost=0.0)))
+    assert propose.propose(papers, silent) is None
+
+
+def read_as(document) -> Envelope:
+    payload = {"document": document.model_dump(mode="json")}
+    return Envelope(stage="structure", version="v1", work_id="pmc:PMC1", input_sha256="0" * 64, status="ok",
+                    created_at="2026-12-25T00:00:00Z", payload=payload)  # fmt: skip
+
+
+def test_a_run_given_no_schema_proposes_one_keeps_it_and_fills_it(tmp_path: Path, monkeypatch) -> None:
+    _, document = table_and_document()
+    papers = tmp_path / "papers.txt"
+    papers.write_text("PMC1\nPMC7\n")
+    out = tmp_path / "out"
+    runs: list[list[str]] = []
+
+    def run(args: list[str]) -> int:
+        runs.append(args)
+        if "--to" in args:  # the run that reads the papers: store what one of them prints
+            Store(Path(args[args.index("--root") + 1])).write("structure", read_as(document))
+        return 0
+
+    asked: list = []
+
+    def proposer(shown, wanted, cap_usd):
+        asked.append(([title for title, _ in shown], wanted, cap_usd))
+        return schema_mod.Schema.model_validate(SCHEMA)
+
+    done = curate.curate(papers, None, out, run, archive=fetched, wanted="scores", propose=proposer, cap_usd=2.0)
+    assert (
+        done["schema"] == str(out / "schema.json") and json.loads((out / "schema.json").read_text())["name"] == "scores"
+    )
+    assert asked == [(["A paper"], "scores", 2.0)]
+    assert ["--to" in r for r in runs] == [True, False] and str(out / "schema.json") in runs[1]
+    # the file is there now, perhaps edited: a second run fills it and proposes nothing
+    curate.curate(papers, None, out, run, archive=fetched, propose=lambda *a: 1 / 0)
+    assert len(runs) == 3 and "--to" not in runs[2]
+    # no table in any paper, or no reader: nothing to propose
+    for n, proposer in enumerate([lambda *a: None, None]):
+        other = tmp_path / f"none{n}"
+        doc = document if proposer else document.model_copy(update={"tables": []})
+
+        def read(args: list[str], doc=doc) -> int:
+            Store(Path(args[args.index("--root") + 1])).write("structure", read_as(doc))
+            return 0
+
+        try:
+            curate.curate(papers, None, other, read, archive=fetched, propose=proposer or (lambda *a: 1 / 0))
+            raise AssertionError("a run with no schema went on")
+        except SystemExit as stop:
+            assert "no schema could be proposed" in str(stop)
+
+    # the reader that proposes is the one that fits tables
+    monkeypatch.delenv("PIPELINE_ROWS", raising=False)
+    assert curate.by_the_reader([("A paper", document)], "", 0.0) is None
+    monkeypatch.setenv("PIPELINE_ROWS", "local:glm-4.7-flash")
+    made = Runner(tmp_path / "r", 0.0, "local", "glm-4.7-flash",
+                  query=scripted([("schema", {"schema": SCHEMA})], result(cost=0.0)))  # fmt: skip
+    from kb.pipeline.agent import step
+
+    monkeypatch.setattr(step, "runner", lambda provider, model, cache, cap: made)
+    assert curate.by_the_reader([("A paper", document)], "", 0.0).name == "scores"
+    assert rows_stage.chosen() == ("local", "glm-4.7-flash")

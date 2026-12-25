@@ -252,7 +252,13 @@ def main(argv: list[str] | None = None) -> int:
     ents.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for the curation sessions")
     cur = sub.add_parser("curate", help="a list of papers and a schema file in, one database and a report out")
     cur.add_argument("--papers", type=Path, required=True, help="a file with a DOI, PMC id or arXiv id per line")
-    cur.add_argument("--schema", type=Path, required=True, help="the schema file whose tables are filled")
+    cur.add_argument(
+        "--schema",
+        type=Path,
+        help="the schema file whose tables are filled; without it one is proposed from the papers, written to "
+        "<out>/schema.json and filled (edit that file and run again to change it)",
+    )
+    cur.add_argument("--want", default="", help="with no --schema: what you want from the papers, in a sentence")
     cur.add_argument("--out", type=Path, required=True, help="folder for the files, the database and the report")
     cur.add_argument(
         "--model",
@@ -349,7 +355,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "curate":
         os.environ.setdefault("PIPELINE_ROWS", args.model)
-        done = curate.curate(args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers)
+        done = curate.curate(
+            args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want
+        )
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())
         return 0 if done["rows"] else 1
