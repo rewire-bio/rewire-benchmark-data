@@ -71,7 +71,8 @@ def test_a_record_that_holds_only_the_short_form_is_reached_from_the_long_form()
         "create table holds(key text, record text, kind text, name text); create table short(short text, key text);"
         "insert into name values('nucleotidetransformer', 'Nucleotide Transformer', 'system', 3, 9, 1, 1);"
         "insert into name values('nucleotidetransformermodels', 'Nucleotide Transformer models', 'system', 2, 2, 1, 0);"
-        "insert into holds values('nt', 'm-nt', 'system', 'NT'); insert into short values('nt', 'nucleotidetransformer');"
+        "insert into holds values('nt', 'm-nt', 'system', 'NT');"
+        "insert into short values('nt', 'nucleotidetransformer');"
     )
     links = name_groups.build(names).execute("select key, record, how from link order by key").fetchall()
     assert links == [
