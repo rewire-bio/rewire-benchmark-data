@@ -9,7 +9,7 @@ from pathlib import Path
 from kb.pipeline import cli, curate, database
 from kb.pipeline import schema as schema_mod
 from kb.pipeline.agent import same, step
-from kb.pipeline.contracts import Envelope, Rows
+from kb.pipeline.contracts import Envelope, Fit, Rows
 from kb.pipeline.store import Store
 from kb.pipeline.tests.test_agent import plain_server
 from kb.pipeline.tests.test_curate import fetched, read_as
@@ -83,6 +83,9 @@ def test_a_name_is_put_beside_its_candidates_and_the_answer_names_only_those() -
         "What is known about these names:\n- a paper defines TA as Tool A"
     )
     assert "known" not in same.task("tool", "TA", ["Tool A"], []).prompt
+    assert same.task("tool", "TA", ["Tool A"], [], ["TA: in a paper"]).prompt.endswith(
+        "- Tool A\n\nWhere the names are printed:\n- TA: in a paper"
+    )
 
     def call(**args) -> str:
         return asyncio.run(made.tools[0].handler(args))["content"][0]["text"]
@@ -143,7 +146,15 @@ def test_a_knowledge_base_gives_candidates_and_evidence_through_the_read_api() -
 def test_the_database_holds_a_group_as_one_entity_under_its_first_name(tmp_path: Path) -> None:
     schema = schema_mod.Schema.model_validate(SCHEMA)
     papers = papers_of("0" * 64)
-    assert database.names(schema, papers)["tool"] == [
+    listed = database.names(schema, papers)["tool"]
+    assert listed[0]["seen"] == [
+        "in doi:10.1/a, table t1; its rows have dataset Set F; other tool names in the table: Tool A v2",
+        "in doi:10.1/b, table t1; other tool names in the table: TA",
+    ]
+    told = [p.model_copy(update={"fits": [Fit(table="t1", what="Scores of tools")]}) for p in papers] * 3
+    seen = database.seen(schema, told)[("tool", "toola")]
+    assert len(seen) == database.PLACES and seen[0].startswith("in doi:10.1/a, table t1 (Scores of tools); its rows")
+    assert [{k: v for k, v in n.items() if k != "seen"} for n in listed] == [
         {"name": "Tool A", "papers": 2, "rows": 2}, {"name": "TA", "papers": 1, "rows": 1},
         {"name": "Tool A v2", "papers": 1, "rows": 1},
     ]  # fmt: skip

@@ -100,7 +100,7 @@ def candidates(
     return out
 
 
-def task(kind: str, name: str, beside: list[str], evidence: list[str]) -> Task:
+def task(kind: str, name: str, beside: list[str], evidence: list[str], where: tuple[str, ...] | list[str] = ()) -> Task:
     """The session for one name. Its answer is {"names": the listed names that are the same thing, "why"}."""
     from claude_agent_sdk import tool
 
@@ -124,6 +124,7 @@ def task(kind: str, name: str, beside: list[str], evidence: list[str]) -> Task:
 
     lines = [f"Kind: {kind}", f"Name: {name}", "", "Names it might be the same as:", *(f"- {b}" for b in beside)]
     lines += ["", "What is known about these names:", *(f"- {e}" for e in evidence)] if evidence else []
+    lines += ["", "Where the names are printed:", *(f"- {w}" for w in where)] if where else []
     prompt = "\n".join(lines)
     key = hashlib.sha256(prompt.encode()).hexdigest()
     return Task(PROMPT.read_text(), prompt, [same], answers, {"names": key}, NUDGE, [], transcript,
@@ -164,9 +165,12 @@ def groups(kinds: Kinds, defined: list[tuple[str, str]], runner: Runner, knowled
                  if "".join(words(s)) in held or "".join(words(long)) in held]  # fmt: skip
         return lines + [line for n in names for line in said.get(n, [])]
 
+    places = {(kind, n["name"]): n.get("seen", []) for kind, listed in kinds.items() for n in listed}
+
     def one(ask: tuple[str, str, list[str]]) -> list[dict]:
         kind, name, beside = ask
-        return runner.run(task(kind, name, beside, evidence([name, *beside])))["answers"]
+        where = [f"{n}: {line}" for n in [name, *beside] for line in places.get((kind, n), [])]
+        return runner.run(task(kind, name, beside, evidence([name, *beside]), where))["answers"]
 
     with ThreadPoolExecutor(max_workers=blocks.AT_ONCE) as pool:
         answers = list(pool.map(one, asked))

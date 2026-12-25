@@ -12,3 +12,5 @@ Be strict. Two names are the same only when one could replace the other in any o
 - When you are not sure, leave the names apart.
 
 Lines under "What is known about these names" give short forms the papers themselves spell out, and what a knowledge base built from other papers holds: how many papers print a name, how they spell it out, and how else they write it. Use them as evidence; a name with no line is simply not known there. Copy each name exactly as listed.
+
+Lines under "Where the names are printed" give, for a name, the paper and table it was read from, what that table holds, the other names in its rows and the other names of its kind in the table. Use them to tell what a short or bare name stands for: a heading printed beside two other headings of a family is the third of that family; two names in one table are two things to that paper; a name whose rows hold the same other names as another's, in a different paper, may be the same thing quoted.
