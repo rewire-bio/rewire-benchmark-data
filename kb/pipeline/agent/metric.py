@@ -101,6 +101,20 @@ group or the methods. For such a label, open the table or figure, and if every v
 one metric, record that metric, quoting where it is printed. If its values are in different metrics,
 leave it out.
 """
+# Shown only to a session whose items are all questions about what a table's numbers measure
+# (`whole`, `under`). Without it the agent held such an item to the rule for labels, answered "it is
+# a description of a table, not the name of a metric" and opened nothing.
+MEASURED_NOTE = """
+Every item below is a question, not a label: what do those numbers measure? The rule to leave out
+labels that name a method, dataset, subset or setting does not apply to these items. The table's
+own headings name data, tasks, benchmarks or settings, and the paper says elsewhere which metric it
+reports there: in the caption or a footnote, in a sentence of the text ("we report accuracy on
+..."), in a table that lists each dataset or task with its metric, or in the code. For each item:
+open the table, then search the text for the words of its headings and for words such as "metric",
+"report", "measure" and "evaluate", and follow a pointer to another table. Record the metric with
+the place and the exact words that state it. Leave an item out when the paper nowhere says what
+those numbers measure, or when the numbers the item covers are in different metrics.
+"""
 CANDIDATES = 5  # vocabulary concepts shown under each label with the candidates tweak
 
 
@@ -386,10 +400,13 @@ def workspace_task(
     if "context-labels" in tweaks:
         note += CONTEXT_NOTE
     note += GENERIC_NOTE
+    if labels and all(label.startswith(QUESTION) for label in labels):
+        note += MEASURED_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     asked = set(labels)
     captions = sorted(
-        {h.get("caption") or "" for h in headings if set(h["labels"]) & asked or whole(h) in asked} - {""}
+        {h.get("caption") or "" for h in headings if set(h["labels"]) & asked or whole(h) in asked or under(h) in asked}
+        - {""}
     )[:5]
     prompt = "\n".join(
         [
@@ -466,7 +483,7 @@ class Named:
         self.runner, self.title = runner, title
         self.captions: dict[str, set[str]] = defaultdict(set)
         for heading in headings:
-            for label in [*(x.strip() for x in heading["labels"]), whole(heading)]:
+            for label in [*(x.strip() for x in heading["labels"]), whole(heading), under(heading)]:
                 self.captions[label].add(heading.get("caption") or "")
 
     def path(self, task: Task, label: str) -> Path:
@@ -647,12 +664,28 @@ STATISTIC = re.compile(r"(?:[tpnzq]|df|se|sd|std|sem|ci|[tpqz][- ]?(?:val(?:ue)?
 WHOLE_TABLES = 4  # a session shows at most five captions
 
 
+QUESTION = "the numbers "
+
+
+def under(heading: dict) -> str:
+    """The label that asks what the numbers under one heading of a table measure, or "" where the
+    table has no caption or the heading nearest the value is a number, a summary or a statistic.
+    A table of scores by benchmark prints one benchmark over each column and no metric anywhere:
+    the columns are in different metrics, so the table as a whole has no answer, and each column's
+    metric is in the text ("we report accuracy on MMLU")."""
+    caption = " ".join((heading.get("caption") or "").split())
+    last = heading["labels"][-1].strip() if heading["labels"] else ""
+    if not caption or not 1 < len(last) <= 80 or summary(last) or STATISTIC.match(last):
+        return ""
+    return f'{QUESTION}under "{last}" in the table captioned "{caption[:WHOLE_CHARS]}"'
+
+
 def whole(heading: dict) -> str:
     """The label that asks what all the numbers of a heading's table measure, or "" for a table
     with no caption. A table of scores by number of shots prints "1 | 2 | 5 | 10" over its columns
     and datasets over those: no label names the metric, which the paper gives in its text."""
     caption = " ".join((heading.get("caption") or "").split())
-    return f'the numbers of the table captioned "{caption[:WHOLE_CHARS]}"' if caption else ""
+    return f'{QUESTION}of the table captioned "{caption[:WHOLE_CHARS]}"' if caption else ""
 
 
 def nearest_first(headings: list[dict], ask_all: Any, lost: Any = None) -> dict[str, str | None]:
@@ -669,7 +702,8 @@ def nearest_first(headings: list[dict], ask_all: Any, lost: Any = None) -> dict[
     a few at a time. A session that named nothing is left: its labels are not metrics.
 
     Last, for the headings no label named and `lost(heading)` says would be left without a metric,
-    the table itself is asked once (`whole`), a few tables to a session."""
+    the table itself is asked once (`whole`), a few tables to a session; and where that names
+    nothing, what the numbers under each of its headings measure (`under`)."""
 
     def skipped(batches: list[list[str]], got: dict[str, str | None]) -> list[list[str]]:
         left = [x for batch in batches if any(got.get(y) for y in batch) for x in batch if x not in got]
@@ -698,6 +732,19 @@ def nearest_first(headings: list[dict], ask_all: Any, lost: Any = None) -> dict[
         asked = list(dict.fromkeys(whole(h) for h in left))
         got = ask_all([asked[i : i + WHOLE_TABLES] for i in range(0, len(asked), WHOLE_TABLES)])
         named.update({label: got.get(label) for label in asked})
+        # a table the paper gives no one metric: each of its headings is asked, one table to a session
+        left = [h for h in left if not named.get(whole(h)) and under(h)]
+        by_table: dict[str, dict[str, None]] = defaultdict(dict)
+        for heading in left:
+            by_table[whole(heading)][under(heading)] = None
+        tables = {table: list(asked) for table, asked in by_table.items()}
+        if tables:
+            got = ask_all([labels[:SESSION_LABELS] for labels in tables.values()])
+            # the headings past a session's worth are asked only where the first ones had an answer
+            rest = [x[SESSION_LABELS:] for x in tables.values() if any(got.get(y) for y in x[:SESSION_LABELS])]
+            more = [x[i : i + SESSION_LABELS] for x in rest for i in range(0, len(x), SESSION_LABELS)]
+            got.update(ask_all(more) if more else {})
+            named.update({label: got.get(label) for labels in tables.values() for label in labels})
     return named
 
 
@@ -806,6 +853,8 @@ def decide(
             # what the paper says the table's numbers measure
             if not got["metric"] and named.get(whole(heading)) and not STATISTIC.match(last):
                 got = {"metric": named[whole(heading)], "by": "agent"}
+            elif not got["metric"] and named.get(under(heading)):
+                got = {"metric": named[under(heading)], "by": "agent"}
             direction = vocab.directions.get(got["metric"]) if got["metric"] else None
             out[heading["id"]] = {**got, "direction": direction if direction in ("higher", "lower") else None}
     return out, records
