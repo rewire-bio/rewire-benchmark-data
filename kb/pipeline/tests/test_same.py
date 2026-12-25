@@ -62,6 +62,12 @@ def test_the_pairs_worth_asking_about_are_listed_by_code_in_a_fixed_order() -> N
     assert same.candidates({"tool": [*kinds["tool"][3:4], {"name": "OT"}, {"name": "()"}]}, [("OT", "Other")], {}) == [
         ("tool", "OT", ["Other"])  # a paper defines the short form; a name with no letter is beside nothing
     ]
+    cited = [
+        {"name": n} for n in ["ABC (Smith et al., 2020)", "Long Name (Smith et al., 2020)*", "Zed [7]", "Yon (2020b)"]
+    ]
+    assert same.candidates({"tool": cited}, [], {}) == [
+        ("tool", "ABC (Smith et al., 2020)", ["Long Name (Smith et al., 2020)*"])  # the same citation ends both
+    ]
     short = [{"name": n} for n in ["Acc", "Accuracy", "accuracies", "Rec.", "R", "Xyz"]]
     assert [(n, b) for _, n, b in same.candidates({"metric": short}, [], {})] == [
         ("Acc", ["Accuracy", "accuracies"]), ("Accuracy", ["accuracies"]), ("R", ["Rec."]),

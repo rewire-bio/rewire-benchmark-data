@@ -5,7 +5,7 @@ joins the ones spelling cannot: a formula and its abbreviation, a long form and 
 
 It is done in two steps so that the same names give the same answer on every run, and a paper added
 later changes only the answers its names touch. Code lists the pairs worth asking about
-(`candidates`): names of one kind that share words or a beginning, a short form and what it could
+(`candidates`): names of one kind that share words, a beginning or a citation, a short form and what it could
 shorten, a pair a paper defines, and a pair a knowledge base of other papers counts as one name.
 Then each name is put to a session with the names it might be the same as, in a fixed order, and
 the session says which are (`task`); an answer is stored under the name and its list, so it is asked
@@ -40,6 +40,9 @@ SAME_ARGS = {
     "required": ["names", "why"],
 }
 WORD = re.compile(r"[^\W_]+")
+CITED = re.compile(
+    r"[(\[]([^()\[\]]*\b(?:1[89]|20)\d\d[a-z]?)[)\]]\W*$"
+)  # a bracket that ends the name and holds a year
 SKIPPED = {"et", "al", "the", "of", "and"}
 
 Kinds = dict[str, list[dict[str, Any]]]
@@ -55,6 +58,12 @@ def shortens(short: str, long: str) -> bool:
     return short[:1] == long[:1] and all(letter in rest for letter in short)
 
 
+def cited(name: str) -> str:
+    """The citation a name ends with, as its letters and digits, or nothing."""
+    found = CITED.search(name)
+    return "".join(WORD.findall(found.group(1).casefold())) if found else ""
+
+
 def worth_asking(a: str, b: str, rare: set[str], defined: set[tuple[str, str]], known: dict[str, str]) -> bool:
     """Whether two names of one kind might denote one thing, by spelling, a definition or the knowledge base."""
     wa, wb = words(a), words(b)
@@ -65,7 +74,7 @@ def worth_asking(a: str, b: str, rare: set[str], defined: set[tuple[str, str]], 
         return True
     if set(wa) <= set(wb) or set(wb) <= set(wa) or set(wa) & set(wb) & rare:
         return True
-    if ja[:BEGINNING] == jb[:BEGINNING] and min(len(ja), len(jb)) >= BEGINNING:
+    if (ja[:BEGINNING] == jb[:BEGINNING] and min(len(ja), len(jb)) >= BEGINNING) or cited(a) == cited(b) != "":
         return True
     initials_a, initials_b = "".join(w[0] for w in wa), "".join(w[0] for w in wb)
     for short, long, initials in ((ja, jb, initials_b), (jb, ja, initials_a)):

@@ -2,10 +2,13 @@ You are given one name a database holds for a thing of some kind, collected from
 
 Call same once, with the listed names that are the same thing as the name and a few words on why. Give an empty list when none is.
 
-Be strict. Two names are the same only when one could replace the other in any of the papers without changing what is meant.
-- A different composition, version, size, variant, dose or condition is a different thing, however similar the names look.
+Be strict. Two names are the same only when one could replace the other in any of the papers without changing what is meant. A wrong join puts two different things under one name in the database; a missed one only leaves the thing listed twice.
+- A different composition, version, size, variant, dose or condition is a different thing, however similar the names look. A bracketed or added note that says which configuration, run or source was used (a single one or several combined, the authors' own, one group of people) makes a different thing.
+- A citation, a year, a reference number or a footnote mark printed with a name does not: the name with it and without it are the same, and so are a short name and a full name that carry the same citation. A footnote mark is often a single lowercase letter, digit or symbol stuck to the end of the name where the table printed it raised (a name another listed name has in full, plus one such character).
 - A general name and a specific one are not the same (a family and a member of it).
-- A label that means something only inside its own paper ("control", "sample 1", "device A") is the same as nothing.
+- A part and the whole. A name that picks out one part among several the papers use (one of several portions, subsets or directions of a collection) is a different thing from the whole and from the other parts; two names of the same part are the same. A name that only adds what every use of the thing implies (the portion a collection sets aside for the kind of measurement all these papers make, when no other portion of it is listed) is the same as the plain name.
+- A short heading of a letter or a few letters is the same as the word it shortens when only one listed name could be that word, and as nothing otherwise.
+- A label that means something only inside its own paper ("control", "sample 1", "device A"), and a heading that is not a name at all ("results", "performance"), is the same as nothing.
 - When you are not sure, leave the names apart.
 
 Lines under "What is known about these names" give short forms the papers themselves spell out, and what a knowledge base built from other papers holds: how many papers print a name, how they spell it out, and how else they write it. Use them as evidence; a name with no line is simply not known there. Copy each name exactly as listed.
