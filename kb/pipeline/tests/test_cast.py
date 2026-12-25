@@ -71,11 +71,18 @@ def test_a_read_subject_outside_the_cast_gives_way_to_a_label_that_names_a_membe
         for r in casting.applied(Extraction(work_id="w", extractor_version="v", records=values), held).records
     }
     assert out["swap"].system == "ProtT5-BFD" and out["swap"].labels == ["ProtT5-BFD", "Cross-validation", "ACC"]
-    assert out["swap"].model_extra["cast"] == {"member": "ProtT5-BFD", "was": "Cross-validation"}
+    assert out["swap"].model_extra["cast"] == {
+        "member": "ProtT5-BFD",
+        "was": "Cross-validation",
+        "held": ["ProtT5-BFD"],
+    }
     assert out["rows"].system == "DeepCLA" and out["rows"].model_extra["row_labels"] == ["DeepCLA", "CLA-IND1.0"]
     assert out["long"].system == "DeepCLA" and out["long"].labels[0] == "reads of three people, classified by DeepCLA"
     for same in ("kept", "part", "text", "unnamed", "quantity"):
-        assert out[same] == next(v for v in values if v.pred_id == same)
+        was = next(v for v in values if v.pred_id == same)
+        assert out[same].model_copy(update={"cast": None}) == was.model_copy(update={"cast": None})
+    # a label that is a member's printed name is marked as held; the quantity never is
+    assert out["unnamed"].model_extra["cast"] == {"held": ["DeepCLA"]} and "cast" not in out["quantity"].model_extra
     for outside in ("outside", "bare"):
         assert out[outside].model_extra["cast"] == {"outside": True}
     assert out["outside"].system == "BA.2.2" and out["quantity"].system == "Length 400"

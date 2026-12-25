@@ -1764,7 +1764,7 @@ def test_records_holds_each_value_against_the_cast(linked):
     held = Cast(work_id="doi:10.1/x", caster="local:m", members=[{"name": "ToolA"}])
     batch = records.RecordsStage().run(make_work(), {**inputs, "cast": held}, linked)
     assert isinstance(batch, RecordBatch) and [r["pred_id"] for r in seen] == ["a", "b", "d"]
-    assert seen[0]["cast"] == {"outside": True} and "cast" not in seen[1]
+    assert seen[0]["cast"] == {"outside": True} and seen[1]["cast"] == {"held": ["ToolA"]}
     assert batch.counts["outside_cast"] == 2 and batch.counts["subject_from_cast"] == 0
     assert {"pred_id": "a", "fate": "written", "cast": {"outside": True}} in batch.fates
     assert {"pred_id": "b", "fate": "written"} in batch.fates
