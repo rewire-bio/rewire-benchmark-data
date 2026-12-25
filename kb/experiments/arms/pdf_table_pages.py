@@ -68,11 +68,39 @@ def label_columns(table: dict) -> set[int]:
     return out
 
 
+def stacked(table: dict) -> list[dict]:
+    """Two tables printed one above the other under one caption come back as one, the second's
+    line of headings as a row. That row starts a new table: its label and every cell are names,
+    the cells unlike each other and unlike anything else in their columns, with numbers in the rows
+    above and in the row below. The same rule as `kb.pipeline.structure.pdf.stacked`, on this
+    arm's shape of a table."""
+    rows = table["rows"]
+
+    def starts(value: str) -> bool:
+        return value.strip()[:1].isdigit() or (value.strip()[:1] in "-+\u2212\u00b1(<>~" and any(ch.isdigit() for ch in value[:4]))
+
+    def named(value: str) -> bool:
+        return any(ch.isalpha() for ch in value) and not starts(value)
+
+    for r in range(1, len(rows) - 1):
+        cells = [c.strip() for c in rows[r]["cells"]]
+        if len(cells) < 2 or not named(rows[r]["label"]) or not all(named(c) for c in cells):
+            continue
+        said = {(i, c.strip().lower()) for k, row in enumerate(rows) if k != r for i, c in enumerate(row["cells"])}
+        said |= {(i, column["header"].strip().lower()) for i, column in enumerate(table["columns"])}
+        if len({c.lower() for c in cells}) < len(cells) or any((i, c.lower()) in said for i, c in enumerate(cells)):
+            continue
+        if any(starts(c) for row in rows[:r] for c in row["cells"]) and any(starts(c) for c in rows[r + 1]["cells"]):
+            below = {**table, "columns": [{"group": "", "header": c} for c in cells], "rows": rows[r + 1 :]}
+            return [{**table, "rows": rows[:r]}, *stacked(below)]
+    return [table]
+
+
 def table_cells(tables: list[dict], cfg: dict) -> list[dict]:
     """A value's row labels are the row's group and label, then the row's cells in label columns
     to the left of the value. `system` is the row's own label."""
     cells = []
-    for t in tables:
+    for t in [part for table in tables for part in stacked(table)]:
         labels = label_columns(t) if cfg["numeric_only"] else set()
         for row in t["rows"]:
             for i, (column, value) in enumerate(zip(t["columns"], row["cells"])):

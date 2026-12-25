@@ -558,3 +558,30 @@ def test_a_block_of_a_sheet_is_asked_about_by_itself(tmp_path):
     preds = column_roles.extract(tmp_path, tmp_path, {}, session=llm.Session(tmp_path / "cache", 5.0, client), repeat=0)
     # Each block is shown with its own header and answered for itself: the count column of the second is no result.
     assert len(client.requests) == 2 and [(p["value"], p["metric"]) for p in preds] == [("0.8", "F1")]
+
+
+def test_a_second_line_of_headings_starts_a_new_table():
+    from arms import pdf_table_pages
+
+    def row(label, *cells, group=""):
+        return {"group": group, "label": label, "cells": list(cells)}
+
+    columns = [{"group": "", "header": "EF (SFT)"}, {"group": "", "header": "EF (RL)"}]
+    table = {"caption": "Table 3", "columns": columns, "rows": [
+        row("Random", "3.1", "4.0"), row("ESM", "3.9", "4.8"), row("Training strategy", "EF", "nAUC (%) / FH (%)"),
+        row("SFT", "4.83", "17.2 / 23.2"), row("GRPO", "4.29", "14.9 / 20.5")]}  # fmt: skip
+    top, below = pdf_table_pages.stacked(table)
+    assert [r["label"] for r in top["rows"]] == ["Random", "ESM"] and top["columns"] == columns
+    assert [c["header"] for c in below["columns"]] == ["EF", "nAUC (%) / FH (%)"] and below["caption"] == "Table 3"
+    cells = pdf_table_pages.table_cells([table], {"numeric_only": False})
+    assert [(c["value"], c["columns"]) for c in cells][-2:] == [("4.29", ["EF"]), ("14.9 / 20.5", ["nAUC (%) / FH (%)"])]
+
+    def whole(*body):
+        t = {**table, "rows": [table["rows"][0], *body, table["rows"][1]]}
+        return pdf_table_pages.stacked(t) == [t]
+
+    # A row of repeated words, a heading said again, a row with a number, a row whose label is a
+    # number and a line of names with no numbers under it stay rows of the one table.
+    assert whole(row("Large", "n.a.", "n.a.")) and whole(row("Large", "OOM", "n.a."), row("XL", "OOM", "1.0"))
+    assert whole(row("Again", "EF (SFT)", "Other")) and whole(row("Large", "failed", "2.0")) and whole(row("2024", "A", "B"))
+    assert whole(row("Names", "A", "B"), row("group", "", "")) and whole(row("One", "x"))
