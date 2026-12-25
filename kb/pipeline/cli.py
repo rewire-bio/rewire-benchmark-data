@@ -38,14 +38,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import corpus, curate, database, e2e, events, legacy, runner, trace
+from kb.pipeline import corpus, corpus_pass, curate, database, e2e, events, legacy, runner, trace
 from kb.pipeline import export as export_mod
 from kb.pipeline import mentions as mentions_mod
 from kb.pipeline import schema as schema_mod
 from kb.pipeline import serve as serve_mod
 from kb.pipeline import works as works_mod
 from kb.pipeline.agent import harness, paper, step, table_reader
-from kb.pipeline.contracts import MODELS, Envelope, Mentions, RunReport, Work
+from kb.pipeline.contracts import MODELS, Mentions, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
 from kb.pipeline.stages import default, passes, resolve
 from kb.pipeline.stages import mentions as mentions_stage
@@ -169,14 +169,7 @@ def table(report: RunReport) -> str:
 
 def stored_mentions(root: Path) -> list[tuple[str, Mentions]]:
     """Each work's newest stored mentions that ended ok, whatever the stage version."""
-    newest: dict[str, Envelope] = {}
-    for path in sorted((root / "derived" / "mentions").glob("*/*.json")):
-        if path.name.startswith("_"):
-            continue
-        env = Envelope.model_validate_json(path.read_text())
-        if env.status == "ok" and (env.work_id not in newest or env.created_at > newest[env.work_id].created_at):
-            newest[env.work_id] = env
-    return [(work_id, Mentions.model_validate(env.payload)) for work_id, env in sorted(newest.items())]
+    return [(env.work_id, Mentions.model_validate(env.payload)) for env in corpus_pass.newest_mentions(root)]
 
 
 def entities(
@@ -254,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
     traced.add_argument("--run", help="a run id; the run that wrote last when not given")
     traced.add_argument("--stage", help="only this stage")
     traced.add_argument("--full", action="store_true", help="print long texts whole, not their first lines")
+    whole = sub.add_parser("corpus", help="build a whole-corpus pass from the stored outputs of every paper")
+    whole.add_argument("name", choices=[corpus_pass.NAMES])
+    whole.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     ents = sub.add_parser("entities", help="the names the stored mentions print across all papers")
     ents.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     ents.add_argument("--out", type=Path, required=True, help="folder for records, names, doubled names and summary")
@@ -419,6 +415,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.rows:
             database.export(papers, args.rows)
         print(json.dumps(held))
+        return 0
+    if args.command == "corpus":
+        print(json.dumps(corpus_pass.names(args.root, mentions_stage.record_names), indent=1))
         return 0
     if args.command == "entities":
         print(json.dumps(entities(args.root, args.out, args.top, args.curator, args.cap_usd), indent=1))
