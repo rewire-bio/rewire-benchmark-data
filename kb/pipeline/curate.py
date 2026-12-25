@@ -186,7 +186,7 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     schema, sha = schema_mod.load(schema_file)
     if any(p["status"] == "archived" for p in collected):
         run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(root),
-             "--all", "--schema", str(schema_file), "--schema-only", "--workers", str(workers),
+             "--all", "--schema", str(schema_file), "--schema-only", "--text", "--workers", str(workers),
              "--cap-usd", str(cap_usd)])  # fmt: skip
     rows = database.stored_rows(root, sha)
     held = database.write(schema, rows, out / f"{schema.name}.sqlite")
