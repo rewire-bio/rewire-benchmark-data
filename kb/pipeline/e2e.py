@@ -5,7 +5,8 @@ For each dev gold paper a run took to the records stage, every gold cell of a pr
 traced through the stages:
 
     extracted   a value the extractor read is matched to the cell by the gold scorer
-    recorded    that value became a result record (attributes.extraction_id)
+    recorded    that value became a result record (attributes.extraction_id), or was folded as a
+                second reading of the same value into one that did
     linked      the record's evaluation names the right system: the one the current store gives
                 the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
                 supports that system, a new system the writer made, named for it. Where the
@@ -187,6 +188,13 @@ def trace_paper(
     by_pred = {r["pred_id"]: r for r in preds}
     records = [r.model_dump() for r in batch.records]
     results = {r["attributes"].get("extraction_id"): r for r in records if r["kind"] == "result"}
+    if not store_grain():
+        # a value read twice (the figure's copy and the table's) is one result: the copy the writer
+        # folded away is recorded by the result that stands for it
+        by_id = {r["id"]: r for r in results.values()}
+        for fate in batch.fates:
+            if fate.get("fate") == "duplicate" and fate.get("result") in by_id:
+                results.setdefault(fate["pred_id"], by_id[fate["result"]])
     made = {r["id"] for r in records if r["kind"] != "result"}
     view = copy.copy(store)
     view.records = {**store.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
