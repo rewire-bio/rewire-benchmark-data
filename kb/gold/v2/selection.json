@@ -117,12 +117,16 @@
   "doi:10.1093/bioinformatics/btag147",
   "doi:10.1101/2025.04.17.648362",
   "doi:10.1186/s12859-022-05103-0",
-  "doi:10.1371/journal.pcbi.1014290",
   "doi:10.1371/journal.pgen.1011420",
   "doi:10.64898/2025.12.22.695963",
   "doi:10.64898/2026.03.10.710786",
   "doi:10.64898/2026.05.01.722168"
  ],
- "clean_test_sha256": "f41c3952faf89396bb46c06aeb4213d055265bf9b22f0c891bd2187d4f8659d7",
- "clean_test_note": "Labelled 25 December 2026 the same way as the 15 picks, after those were opened for tuning. Ten works come from the reserve (pmc:PMC13105845 is the supplement of doi:10.1093/bioinformatics/btag147 and is part of that paper) and ten were picked from the archive for many result tables, outside every earlier set. The gold is not committed. Report totals and a per-paper mean only, and write no fix from it."
+ "clean_test_sha256": "50bc66218a58caf4ead6d4fccfa8bf1ab9d15e605c3e857e89ed7c483e72a317",
+ "clean_test_note": "Labelled 25 December 2026 the same way as the 15 picks, after those were opened for tuning. Eleven works come from the reserve (pmc:PMC13105845 is the supplement of doi:10.1093/bioinformatics/btag147 and is part of that paper) and eight were picked from the archive for many result tables, outside every earlier set. clean_test_gold_sha256 is over lines '<paper_id> <sha256 of gold.jsonl>' in paper_id order, joined by newline. The gold is not committed. Report totals and a per-paper mean only, and write no fix from it.",
+ "clean_test_gold_sha256": "bfbf19fa8d7dc957b1f715e555bf1f14c1ac616f94735586e97d5ad79a85d67a",
+ "clean_test_excluded": [
+  "doi:10.1371/journal.pcbi.1014290"
+ ],
+ "clean_test_excluded_note": "Labelled, then left out: kb/experiments/README.md gives per-paper figures for it from a PDF table reader test. Not for a test set."
 }

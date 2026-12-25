@@ -17,7 +17,7 @@ independent check, and it checks values against the files, not labels or categor
 
 ## Files
 
-- `selection.json`: the rule, the 15 picks, a tuning set of 8 works, the clean test of 20 works and
+- `selection.json`: the rule, the 15 picks, a tuning set of 8 works, the clean test of 19 works and
   3 reserve works that cannot be used as papers. Work ids are listed in clear, as v1's `selection.json` lists its held-back
   DOIs: the list is what keeps them out of tuning sets.
 - `manifest.json`: sha256 of the gold set and aggregate counts.
@@ -37,13 +37,14 @@ development or tuning set.
 
 ## Clean test
 
-Twenty works listed under `clean_test` in `selection.json`, annotated with the same harness and
-method. Ten come from the reserve and ten were picked from the archive for many result tables,
-outside the dev, held-back, v2, tuning, random 100 and outside-suite sets. The gold has 16,416
-cells, 12,100 of them primary, and the end-to-end scorer can score 2,525 in 13 of the 20 papers.
-The source audit confirms 12,794 values, cannot check 3,264 figure readings and leaves 358 PDF
-table cells unconfirmed: 299 have the exact box text with labels the geometry test does not place,
-and 59 have a box on other text, with the value found on the stated page.
+Nineteen works listed under `clean_test` in `selection.json`, annotated with the same harness and
+method. Eleven come from the reserve and eight were picked from the archive for many result tables,
+outside the dev, held-back, v2, tuning, random 100 and outside-suite sets. The gold has 16,115
+cells, 11,869 of them primary, and the end-to-end scorer can score 2,370 in 12 of the 19 papers.
+The source audit confirms 12,553 values, cannot check 3,204 figure readings and leaves 358 PDF
+table cells unconfirmed: 250 have the exact box text with labels the geometry test does not place,
+49 are one of two values printed in one box, and 59 have a box on other text, with the value found
+on the stated page.
 
 ## Tuning set
 
