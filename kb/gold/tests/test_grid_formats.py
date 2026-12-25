@@ -258,3 +258,33 @@ def test_a_formula_given_in_several_forms_in_a_cell_is_read_once():
     assert grid._cell_text(etree.fromstring(f"<td>{alt}</td>"))[0] == "-0.016"
     assert grid._cell_text(etree.fromstring(f"<td>{tex}</td>"))[0] == "-0.062"
     assert grid._cell_text(etree.fromstring(f"<td>n{only}</td>"))[0] == "n"
+
+
+def test_a_sheet_is_read_up_to_the_row_at_which_it_is_full(tmp_path, monkeypatch):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Long"
+    ws.append(["Item", "Score"])
+    for n in range(1, 10):
+        ws.append([f"item {n}", n / 10])
+    wb.create_sheet("Short").append(["Model", "AUROC"])
+    wb.save(tmp_path / "s.xlsx")
+    (tmp_path / "t.csv").write_text("Item,Score\n" + "".join(f"i{n},0.{n}\n" for n in range(1, 10)))
+    (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"path": "s.xlsx", "sha256": "x"}, {"path": "t.csv", "sha256": "y"}]}))
+
+    whole, rows = grid.run(tmp_path, "10.0000/long")
+    assert len(rows) == 42 and not any("rows_from_not_read" in f for f in whole["floor"])
+
+    summary, rows = grid.run(tmp_path, "10.0000/long", most=5)
+    floor = {f.get("table_locator"): f for f in summary["floor"]}
+    # Six cells fill three rows; the fourth row is the first not read, in the sheet and in the file.
+    assert floor["s.xlsx!Long"]["rows_from_not_read"] == 4 and floor["s.xlsx!Long"]["size"]["valued_cells"] == 6
+    assert floor["t.csv"]["rows_from_not_read"] == 4 and "rows_from_not_read" not in floor["s.xlsx!Short"]
+    assert sorted(r["locator"]["cell"] for r in rows if r["locator"]["file"] == "t.csv") == ["A1", "A2", "A3", "B1", "B2", "B3"]
+
+    old = [[Cell(1, "Item"), Cell(1, "Score")], *[[Cell(1, f"i{n}"), Cell(2, 0.5)] for n in range(9)]]
+    monkeypatch.setitem(sys.modules, "xlrd", fake_xlrd(old))
+    ((table, cells, _),) = list(grid.xls_tables(tmp_path / "old.xls", "old.xls", most=5))
+    assert table["rows_from_not_read"] == 4 and len(cells) == 6
