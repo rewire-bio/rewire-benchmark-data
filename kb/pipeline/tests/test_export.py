@@ -311,11 +311,12 @@ def test_a_paper_stored_under_a_merged_id_is_exported_under_the_id_that_stays(ro
     assert rows(path, "select work_id, stored_as from paper") == [{"work_id": "doi:10.1/stays", "stored_as": PAPER}]
     assert {r["work_id"] for r in rows(path, "select work_id from value")} == {"doi:10.1/stays"}
     assert {r["work_id"] for r in rows(path, "select work_id from name")} == {"doi:10.1/stays"}
-    # when the root holds the staying work too, that one is exported and the merged id is left out
+    # when the root holds the staying work too, each stage comes from it where it has one
     put(root, "doi:10.1/stays", "archive", {"work": {"title": "Kept", "kind": "paper"}, "checks": []})
     seen = export.export(root, path, HEAD, index)
-    assert seen["papers_not_in_the_index"] == 2
+    assert seen["papers_not_in_the_index"] == 1
     assert rows(path, "select work_id, title, stored_as from paper") == [
         {"work_id": "doi:10.1/stays", "title": "Kept", "stored_as": None}
     ]
-    assert rows(path, "select count(*) n from value") == [{"n": 0}]
+    assert rows(path, "select count(*) n from value where work_id = 'doi:10.1/stays'") == [{"n": 3}]
+    assert rows(path, "select count(*) n from output where stage = 'archive'") == [{"n": 1}]

@@ -126,7 +126,7 @@ text is longer than 300 characters, and the source store, evals, run reports and
 same tables `pipeline serve` answers `corpus_names` from; a `mention` row's `key` joins it to them.
 With `--index`, only the works the bucket index lists are exported. A paper stored under an id that the
 index says was merged into another work is exported under the id that stays (`paper.stored_as` keeps
-the stored id). A new stage needs an entry in
+the stored id); with outputs under both ids, each stage comes from the staying id when it has one. A new stage needs an entry in
 `export.ROWS` and `export.TABLES`; a test fails until it has one.
 
 ## How a run decides what to do

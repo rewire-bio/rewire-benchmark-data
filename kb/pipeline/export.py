@@ -267,17 +267,27 @@ def export(
     listing = derived.listing()
     stored = sorted({w for works in listing.values() for w in works})
     # A root can hold a paper under an id that has since been merged into another work: it is
-    # exported under the id that stays, unless the root holds that work too.
+    # exported under the id that stays. Where the root holds outputs under both ids, each stage is
+    # taken from the staying id when it has one, and from the merged id otherwise.
     stays = merged(index) if index else {}
-    works: dict[str, str] = {}  # the id a paper is exported under -> the id the root stores it under
+    works: dict[str, list[str]] = {}  # the id a paper is exported under -> the ids the root stores it under
     for work in stored:
         name = work if keep is None or work in keep else stays.get(work)
-        if name and (keep is None or name in keep) and (name == work or name not in stored):
-            works.setdefault(name, work)
-    left_out = len(stored) - len(works)
+        if name and (keep is None or name in keep):
+            works.setdefault(name, []).append(work)
+    left_out = len(stored) - sum(len(found) for found in works.values())
+
+    def outputs(name: str, stage: str) -> tuple[str, list[Any]]:
+        """The stored id a stage is taken from and its outputs: one, or for `rows` one of each schema."""
+        for work in sorted(works[name], key=lambda w: w != name):
+            found = derived.outputs(work, stage) or [e for e in [derived.envelope(work, stage)] if e]
+            if found:
+                return work, found
+        return name, []
+
     # the names counted over the exported papers, and the key each spelling is counted under
-    printed = [(name, derived.envelope(work, "mentions")) for name, work in sorted(works.items())]
-    mentions = [(w, Mentions.model_validate(env.payload)) for w, env in printed if env and env.status == "ok"]
+    printed = [(name, env) for name in sorted(works) for env in outputs(name, "mentions")[1]]
+    mentions = [(w, Mentions.model_validate(env.payload)) for w, env in printed if env.status == "ok"]
     key = corpus.joined(mentions)[0]
     counted = corpus_db.build(mentions, record_names())
     for table, (source, fields) in CORPUS.items():
@@ -285,10 +295,10 @@ def export(
             db.execute(f'insert into "{table}" values({", ".join("?" * (len(row) + 1))})', [*map(clip, row), head])
             counts[table] += 1
     counted.close()
-    for work_id, work in sorted(works.items()):
+    for work_id in sorted(works):
         for stage in derived.stages:
-            # one output for a stage; for `rows`, one of each schema the paper was filled against
-            for env in derived.outputs(work, stage) or [e for e in [derived.envelope(work, stage)] if e]:
+            work, found = outputs(work_id, stage)
+            for env in found:
                 put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
                 versions.add((stage, env.version))
                 if env.status != "ok":
