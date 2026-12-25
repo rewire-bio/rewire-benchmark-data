@@ -218,9 +218,11 @@ It joins three steps that exist on their own: the archive agent's open sources f
 sign-in of the machine and spends nothing), or `PIPELINE_ROWS` when set.
 
 The example is ten open-access papers on perovskite solar cells that print device tables, chosen for
-that, and one that prints none. Run with the example schema it wrote 90 device rows from the ten, with
-efficiency, voltage, current density and fill factor as printed and the absorber material read from the
-text for six papers. Run with no schema, it wrote 104 rows under a schema the reader proposed (one table
+that, and one that prints none. Run with the example schema it wrote 93 device rows: 90 from the tables
+of the ten, with efficiency, voltage, current density and fill factor as printed, and 3 read from the
+text of the eleventh. The absorber material, which the schema requires, was found in the text for six
+papers; the 37 rows of the other four lack it, and the report counts them. Counts move by a few rows
+between runs. Run with no schema, the ten wrote 104 rows under a schema the reader proposed (one table
 of device performance with twelve fields).
 
 A paper whose tables give no row is read for the records its running text states (`--text` on

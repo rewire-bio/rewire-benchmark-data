@@ -419,6 +419,9 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
     ]  # fmt: skip
 
 
+TOLD = {"value": "Tool R", "given": True, "quoted_in": "p4"}
+
+
 def test_rows_of_a_schema_are_served_across_papers(root):
     """The rows a run given --schema wrote: what there is, one table's rows, and the names in them."""
     older = {
@@ -427,7 +430,7 @@ def test_rows_of_a_schema_are_served_across_papers(root):
         "rows": [{"table": "score", "fields": {"value": {"value": "1"}}}],
     }
     newer = {"work_id": OTHER, "schema_name": "scores", "rows": [
-        {"table": "score", "source_table": "t2", "fields": {"value": {"value": "0.5"}, "tool": {"value": "Tool R"}}},
+        {"table": "score", "source_table": "t2", "fields": {"value": {"value": "0.5"}, "tool": TOLD}},
     ]}  # fmt: skip
     put(root, OTHER, "rows", older, version="v0")
     put(root, OTHER, "rows", newer, at="2026-12-24T01:00:00Z")
@@ -438,6 +441,7 @@ def test_rows_of_a_schema_are_served_across_papers(root):
     seen = derived.rows(table="score")
     assert seen["total"] == 3 and [r["work_id"] for r in seen["rows"]] == [OTHER, PAPER, PAPER]
     assert seen["rows"][0]["fields"] == {"value": "0.5", "tool": "Tool R"} and seen["rows"][0]["version"] == "v1"
+    assert seen["rows"][0]["given_as_text"] == {"tool": "p4"} and seen["rows"][1]["given_as_text"] == {}
     assert seen["rows"][1]["not_from_a_cell"] == {"data": "figure"} and seen["rows"][2]["not_from_a_cell"] == {}
     assert [r["row"] for r in derived.rows(table="score", text="tool q")["rows"]] == [0]
     assert derived.rows(table="score", work_id=OTHER.upper(), limit=1)["rows"][0]["source_table"] == "t2"

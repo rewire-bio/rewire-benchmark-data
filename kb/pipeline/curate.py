@@ -117,8 +117,9 @@ def report(collected: list[dict[str, Any]], run: dict[str, Any], held: dict[str,
                 failures.append(
                     f"- {name}: stage {stage['stage']} {stage['status']}. {stage.get('reason', '')}".rstrip()
                 )
-        if tables == 0:
-            failures.append(f"- {name}: prints no table in the files collected, so it gave no rows.")
+        if paper["status"] == "archived" and stages and not rest[1]:
+            why = "prints no table in the files collected" if tables == 0 else "has no table that holds a record"
+            failures.append(f"- {name}: {why}, and no record was read from its text, so it gave no rows.")
     got = sum(1 for line in lines if line[4])
     text = [
         f"# Curation report: {out.name}",
