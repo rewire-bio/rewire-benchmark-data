@@ -15,10 +15,11 @@ def test_numeric_reads_the_whole_printed_value():
         "64.33 (0.72)": ("64.33", False), "0.91 \u00b1 0.02": ("0.91", False),
         "0.66 (0.64\u20130.68)": ("0.66", False), "1.2 [0.9, 1.5]": ("1.2", False),
         "1.2 \u00d7 10\u22125": ("0.000012", False),
+        "\u2212 0.002 \u00b1 0.016": ("-0.002", False), "- .5": ("-0.5", False),
     }
     for printed, want in cases.items():
         assert records.numeric(printed) == want, printed
-    for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "12/40", "1,2", "-", "NA"):
+    for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "12/40", "1,2", "-", "NA", "- ", "0.5 - 0.3"):
         assert records.numeric(printed) == (None, False), printed
 
 
