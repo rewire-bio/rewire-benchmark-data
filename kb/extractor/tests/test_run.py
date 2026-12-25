@@ -116,6 +116,8 @@ def test_a_pdf_beside_markup_is_read_for_tables_the_markup_holds_as_pictures():
     read = run.with_table_pages(files, lambda sha: pictured + cells)
     assert [x["role"] for x in read] == ["article figures and tables", "main article"]
     assert read[0]["tables"] == ["Table 1"] and "tables" not in read[1]  # the pictured table alone is read from the PDF
+    numbered = b"<table-wrap><label>1</label><graphic/></table-wrap><table-wrap><label>S2.</label><graphic/></table-wrap>"
+    assert run.pictured_tables(numbered) == ["Table 1", "Table S2."]
     unnamed = b"<table-wrap><label><bold>Scores</bold> by model</label><graphic/></table-wrap><table-wrap><graphic/></table-wrap>"
     assert run.pictured_tables(unnamed) == ["Scores by model", ""]
     whole = run.with_table_pages(files, lambda sha: unnamed)  # no telling which page table it is: all are read

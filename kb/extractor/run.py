@@ -208,7 +208,8 @@ def pictured_tables(raw: bytes) -> list[str]:
     for wrap in TABLE_WRAP.findall(raw):
         if b"<tr" not in wrap:
             label = LABEL.search(wrap)
-            found.append(re.sub(r"\s+", " ", re.sub(rb"<[^>]+>", b"", label.group(1)).decode("utf-8", "replace")).strip() if label else "")
+            name = re.sub(r"\s+", " ", re.sub(rb"<[^>]+>", b"", label.group(1)).decode("utf-8", "replace")).strip() if label else ""
+            found.append(f"Table {name}" if re.fullmatch(r"S?\d+\.?", name) else name)  # a table's label can be its number alone
     return found
 
 
