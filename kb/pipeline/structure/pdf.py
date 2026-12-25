@@ -30,6 +30,7 @@ CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?Table\s*S?\d+", 
 MIN_ROWS = 3
 MAX_RUN = 30
 MAX_FOUND = 40
+OPENING = "([\u00b1"  # what the second line of a value starts with: its interval or spread
 NEAR = 15.0  # points a cell may sit from its row's or column's middle
 RECT = re.compile(r"page=(\d+)&viewrect=([\d.]+),([\d.]+),([\d.]+),([\d.]+)")
 
@@ -154,24 +155,49 @@ def inside(lines: list[list[Word]], box: Box) -> list[Word]:
 
 def runs(text: str, lines: list[list[Word]]) -> list[Box]:
     """Every place the page prints `text`: words that follow each other along a line, or carry on
-    below the first word on the next line (a wrapped label)."""
+    below what was read so far (a wrapped label, a value with its interval under it)."""
     target, found = squash(text), []
 
-    def extend(li: int, wi: int, got: list[Word], sofar: str) -> None:
+    def extend(li: int, wi: int, got: list[Word], sofar: str, apart: bool = False) -> None:
         if sofar == target:
-            found.append(box_of(got))
+            # a value joined to a bracket under it is one cell only when nothing else is printed
+            # between them: the row above's value over this row's bracket spells a text too
+            if not apart or len(inside(lines, box_of(got))) == len(got):
+                found.append(box_of(got))
             return
         if len(got) >= MAX_RUN or len(found) >= MAX_FOUND:
             return
         steps = [(li, wi + 1)] if wi + 1 < len(lines[li]) else []
+        left, right = got[0]["x0"] - 3, max(w["x1"] for w in got) + 3
         if li + 1 < len(lines):
-            left, right = got[0]["x0"] - 3, max(w["x1"] for w in got) + 3
             below = next((k for k, w in enumerate(lines[li + 1]) if left <= w["x0"] <= right), None)
             steps += [(li + 1, below)] if below is not None else []
+        before = len(found)
+        follow(steps, got, sofar, apart)
+        if len(found) > before:
+            return
+        # A value's interval is printed in brackets centred under it, so it may start left of the
+        # value, and the row's own label may sit on a line between the two. Only a bracketed part is
+        # looked for this way, and only where the text is not printed the plain way from here: any
+        # word under any word would give one cell many places.
+        high, under = got[-1]["bottom"] - got[-1]["top"], []
+        for down in (1, 2):
+            if li + down >= len(lines) or (
+                down == 2 and lines[li + 2][0]["top"] - got[-1]["bottom"] > high + LINE_SLACK
+            ):
+                break
+            under += [
+                (li + down, k)
+                for k, w in enumerate(lines[li + down])
+                if w["text"][:1] in OPENING and w["x0"] <= right and w["x1"] >= left and (li + down, k) not in steps
+            ]
+        follow(under, got, sofar, True)
+
+    def follow(steps: list[tuple[int, int]], got: list[Word], sofar: str, apart: bool) -> None:
         for a, b in steps:
             more = sofar + squash(lines[a][b]["text"])
             if target.startswith(more):
-                extend(a, b, [*got, lines[a][b]], more)
+                extend(a, b, [*got, lines[a][b]], more, apart)
 
     if target:
         for li, line in enumerate(lines):

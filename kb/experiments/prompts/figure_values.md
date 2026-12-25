@@ -10,3 +10,5 @@ For each figure give `figure`, its label as the caption prints it (for example `
 - `metric`: the measure the value reports, from the axis title, colour-bar title or panel title, as printed. Empty if none is printed.
 
 List every printed data value, including each cell of a dense heatmap, reading each panel row by row.
+
+After the values of a figure give `panels`: for each panel that has values in your list, its `panel` letter as you gave it and its `title`, the title or heading printed over or inside that panel, as printed, which says what the panel shows (a method, a dataset, a condition). Leave `title` empty if the panel prints none; never take it from the caption. The titles are an addition: list every value as before, every cell of every panel.

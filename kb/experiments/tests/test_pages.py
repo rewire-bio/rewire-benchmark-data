@@ -70,6 +70,10 @@ def test_table_grounding_drops_values_the_page_does_not_hold():
     assert [c["value"] for c in pdf_table_pages.grounded(cells, words, cfg)] == ["0.91", "-0.20"]
     assert len(pdf_table_pages.grounded(cells, words[:5], cfg)) == 3  # no text layer to check against
     assert len(pdf_table_pages.grounded(cells, words, {**cfg, "ground": False})) == 3
+    # a value and its interval printed on separate lines, other columns' words between them
+    apart = [w(t, 10 * i, 10) for i, t in enumerate(["0.9487", "0.9904", "(0.8887\u20131.0000)"] + ["pad"] * 30)]
+    two = [{"value": "0.9487 (0.8887\u20131.0000)"}, {"value": "0.9487 (0.7000\u20131.0000)"}]
+    assert pdf_table_pages.grounded(two, apart, cfg) == two[:1]
 
 
 def test_figure_grounding_applies_only_to_figures_drawn_as_text():
@@ -210,3 +214,44 @@ def test_a_second_label_column_of_a_pdf_table_joins_the_row_labels():
     assert [(c["value"], c["row"], c["system"]) for c in cells[:3]] == [
         ("613,371", ["100M", "BF16"], "100M"), ("0.36", ["100M", "BF16"], "100M"), ("460,733", ["100M", "FP8 (E4M3)"], "100M")]
     assert pdf_table_pages.label_columns(tables[0]) == {0}
+
+
+def test_a_figure_value_carries_the_title_printed_over_its_panel(tmp_path):
+    make_pdf(tmp_path, "Figure4.pdf", ["matrices"])
+    session = FakeSession({"figures": [{"figure": "Figure 4", "panels": [
+        {"panel": "A", "title": "A. WGBS (WG Methylation)"}, {"panel": "B", "title": "B. WGS (SCNA)"},
+        {"panel": "C", "title": ""}, {"panel": "D", "title": "Accuracy"}], "values": [
+        {"panel": "A", "value": "3", "row": "Ovary", "column": "Other", "metric": "count"},
+        {"panel": "B", "value": "3", "row": "Ovary", "column": "Other", "metric": "count"},
+        {"panel": "C", "value": "5", "row": "Lung", "column": "", "metric": ""},
+        {"panel": "D", "value": "0.9", "row": "ModelA", "column": "", "metric": "Accuracy"}]}]})
+    preds = figure_values.extract(tmp_path, tmp_path, {}, session, 0)
+    # the same row and column in two panels are told apart by the title over each
+    assert [(p["panel"], p["labels"], p["row_labels"], p["panel_title"]) for p in preds] == [
+        ("A", ["A. WGBS (WG Methylation)", "Ovary", "Other"], ["A. WGBS (WG Methylation)", "Ovary"], "A. WGBS (WG Methylation)"),
+        ("B", ["B. WGS (SCNA)", "Ovary", "Other"], ["B. WGS (SCNA)", "Ovary"], "B. WGS (SCNA)"),
+        ("C", ["Lung"], ["Lung"], None),
+        # a title that only repeats the metric is no label
+        ("D", ["ModelA"], ["ModelA"], "Accuracy")]
+    grids = [{"figure": "Figure 4", "panel": "B", "title": "B. WGS (SCNA)", "metric": "", "columns": ["Other"],
+              "rows": [{"label": "Ovary", "cells": ["3"]}]},
+             {"figure": "Figure 4", "panel": "C", "metric": "", "columns": [], "rows": []}]
+    assert figure_values.from_grids(grids) == [{"figure": "Figure 4", "panels": [
+        {"panel": "B", "title": "B. WGS (SCNA)"}, {"panel": "C", "title": ""}], "values": [
+        {"panel": "B", "value": "3", "row": "Ovary", "column": "Other", "metric": ""}]}]
+    for prompt in (figure_values.PROMPT, figure_values.PROMPTS[0]):
+        assert "`title`" in (figure_values.HERE / prompt).read_text()
+
+
+def test_a_column_of_values_with_intervals_is_not_a_label_column():
+    cols = [{"group": "Training set", "header": h} for h in ("% (95% CI)", "TP/total, n")]
+    tables = [{"caption": "Table 3", "columns": cols, "rows": [
+        {"group": "", "label": "WGBS", "cells": ["39% (36%\u201343%)", "328/833"]},
+        {"group": "", "label": "SNV", "cells": ["16%b (13%\u201320%)", "159/833"]},
+        {"group": "", "label": "GBM", "cells": ["0.8460 (0.7322\u20130.9602)", "75/464"]}]}]
+    assert pdf_table_pages.label_columns(tables[0]) == set()
+    cells = pdf_table_pages.table_cells(tables, {**pdf_table_pages.DEFAULTS})
+    assert [(c["value"], c["row"]) for c in cells[:2]] == [("39% (36%\u201343%)", ["WGBS"]), ("328/833", ["WGBS"])]
+    for text, number in (("39%(36%\u201343%)", True), ("16%b(13%\u201320%)", True), ("BF16", False), ("FP8(E4M3)", False),
+                         ("(0.88\u20131.00)", False), ("1\u20133", False)):
+        assert bool(pdf_rules.NUMERIC.match(text)) is number, text

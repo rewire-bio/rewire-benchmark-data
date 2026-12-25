@@ -57,10 +57,11 @@ _NUM = r"[-+\u2212]?(?:\d{1,3}(?:[,\u2009\u202f ]\d{3})+|\d+)(?:\.\d+)?(?:[eE][-
 _SPREAD = rf"(?:{_NUM})\s*%?(?:\s*(?:-|\u2013|\u2014|,|;|to)\s*(?:{_NUM})\s*%?)?"
 # What a bracket after the value may hold: a spread, or the counts the value was worked out from
 # ("12.5% (1/8)"), either one after a short name of what it is ("95% CI, 0.97–1.00", "SD 0.02", "n = 8").
+# A footnote letter may follow the percent sign ("16%b (13%–20%)").
 # A comparator or a unit in the bracket ("p < 0.05", "2 mm") still does not parse.
 _NAMED = r"(?:(?:\d+(?:\.\d+)?\s*%\s*)?[A-Za-z][A-Za-z .]{0,30}?[,:=]?\s*)?"
 _PART = rf"{_NAMED}(?:\d+\s*/\s*\d+|{_SPREAD})"
-NUMBER = re.compile(rf"^({_NUM})\s*(%)?(?:\s*(?:\(\s*{_PART}\s*\)|\[\s*{_PART}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
+NUMBER = re.compile(rf"^({_NUM})\s*(?:(%)[a-z]?)?(?:\s*(?:\(\s*{_PART}\s*\)|\[\s*{_PART}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
 
 
 def short(*parts: str) -> str:

@@ -36,8 +36,13 @@ SCHEMA = {
                 "properties": {"panel": {"type": "string"}, "value": {"type": "string"}, "row": {"type": "string"},
                                "column": {"type": "string"}, "metric": {"type": "string"}},
                 "required": ["panel", "value", "row", "column", "metric"], "additionalProperties": False}},
+            # asked after the values, so that listing them is the answer's first and main work
+            "panels": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"panel": {"type": "string"}, "title": {"type": "string"}},
+                "required": ["panel", "title"], "additionalProperties": False}},
         },
-        "required": ["figure", "values"], "additionalProperties": False}}},
+        "required": ["figure", "values", "panels"], "additionalProperties": False}}},
     "required": ["figures"],
     "additionalProperties": False,
 }
@@ -47,14 +52,15 @@ GRIDS = {
     "properties": {"grids": {"type": "array", "items": {
         "type": "object",
         "properties": {
-            "figure": {"type": "string"}, "panel": {"type": "string"}, "metric": {"type": "string"},
+            "figure": {"type": "string"}, "panel": {"type": "string"}, "title": {"type": "string"},
+            "metric": {"type": "string"},
             "columns": {"type": "array", "items": {"type": "string"}},
             "rows": {"type": "array", "items": {
                 "type": "object",
                 "properties": {"label": {"type": "string"}, "cells": {"type": "array", "items": {"type": "string"}}},
                 "required": ["label", "cells"], "additionalProperties": False}},
         },
-        "required": ["figure", "panel", "metric", "columns", "rows"], "additionalProperties": False}}},
+        "required": ["figure", "panel", "title", "metric", "columns", "rows"], "additionalProperties": False}}},
     "required": ["grids"],
     "additionalProperties": False,
 }
@@ -64,14 +70,26 @@ GRID_TOKENS = 16000
 def from_grids(grids: list[dict]) -> list[dict]:
     """Grids in the shape of the first answer: figures, each with its values."""
     figures: dict[str, list[dict]] = {}
+    titles: dict[str, dict[str, str]] = {}
     for g in grids:
         values = figures.setdefault(g["figure"], [])
+        titles.setdefault(g["figure"], {}).setdefault(g["panel"], g.get("title") or "")
         for row in g["rows"]:
             for i, cell in enumerate(row["cells"]):
                 if cell.strip():
                     values.append({"panel": g["panel"], "value": cell, "row": row["label"],
                                    "column": g["columns"][i] if i < len(g["columns"]) else "", "metric": g["metric"]})
-    return [{"figure": figure, "values": values} for figure, values in figures.items()]
+    return [{"figure": figure, "panels": [{"panel": p, "title": t} for p, t in titles[figure].items()], "values": values}
+            for figure, values in figures.items()]
+
+
+def titled(fig: dict) -> dict[str, str]:
+    """{panel letter: the title printed over it} for the panels of a figure that print one.
+
+    Three confusion matrices side by side print the same row and column labels; only the title over
+    each ("B. WGS (SCNA)") says whose results it holds. The page's text layer has no such title when
+    the figure is an image, so it is asked of the model that sees the image."""
+    return {(p.get("panel") or "").strip(): t for p in fig.get("panels") or [] if (t := (p.get("title") or "").strip())}
 
 
 def grounded(values: list[dict], words: list[dict], cfg: dict) -> list[dict]:
@@ -104,14 +122,18 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
                                 effort=cfg.get("effort", "high"), max_tokens=GRID_TOKENS)
             figures = from_grids((again["data"] or {}).get("grids", []))
         for fig in figures:
+            titles = titled(fig)
             for v in grounded(fig["values"], words, cfg):
                 if not v["value"].strip():
                     continue
+                # the panel's title stands over the whole panel, as a group heading stands over rows
+                title = titles.get((v["panel"] or "").strip(), "")
+                over = [title] if title and title not in (v["row"], v["column"], v["metric"]) else []
                 preds.append({
                     "pred_id": f"f{len(preds):07d}", "kind": "figure", "file": rel, "table_ref": None, "address": None,
-                    "value": v["value"].strip(), "labels": [x for x in (v["row"], v["column"]) if x],
-                    "row_labels": [v["row"]] if v["row"] else [], "column_labels": [v["column"]] if v["column"] else [],
+                    "value": v["value"].strip(), "labels": [*over, *(x for x in (v["row"], v["column"]) if x)],
+                    "row_labels": [*over, *([v["row"]] if v["row"] else [])], "column_labels": [v["column"]] if v["column"] else [],
                     "context": None, "figure_id": fig["figure"], "panel": v["panel"] or None,
-                    "metric": v["metric"] or None, "system": None, "unit": None, "metric_concept": None,
+                    "panel_title": title or None, "metric": v["metric"] or None, "system": None, "unit": None, "metric_concept": None,
                 })
     return preds

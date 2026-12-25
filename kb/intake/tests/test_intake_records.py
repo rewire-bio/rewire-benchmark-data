@@ -20,11 +20,13 @@ def test_numeric_reads_the_whole_printed_value():
         "12.5% (1/8)": ("12.5", True), "98.0% [540/551]": ("98.0", True),
         "0.9904 (95% CI, 0.9715\u20131.0000)": ("0.9904", False), "0.3 (95% CrI: 0.1 to 0.5)": ("0.3", False),
         "0.81 (SD 0.02)": ("0.81", False), "5 (n = 8)": ("5", False),
+        # a footnote letter after the percent sign
+        "16%b (13%\u201320%)": ("16", True),
     }
     for printed, want in cases.items():
         assert records.numeric(printed) == want, printed
     for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "12/40", "1,2", "-", "NA", "- ", "0.5 - 0.3",
-                    "0.5 (p < 0.05)", "3 (2 mm)", "12 (weeks)", "0.9661\u20130.9716"):
+                    "0.5 (p < 0.05)", "3 (2 mm)", "12 (weeks)", "5k", "16b (13)", "0.9661\u20130.9716"):
         assert records.numeric(printed) == (None, False), printed
 
 
