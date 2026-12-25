@@ -57,6 +57,9 @@ def test_only_a_headless_first_table_of_the_next_page_with_the_same_columns_is_c
     assert same(FIRST, table("t2", 4, [["Tissue", "N", "Age"], ["Liver", "3", "50"]], header_rows=1))  # its own header
     assert same(FIRST, table("t2", 4, NEXT_ROWS, by="markup"))  # the file's own markup says what a table is
     assert same(FIRST, table("t2", 4, NEXT_ROWS, kind="csv-cell"))  # not printed on a page
+    # a header read with a gap over a value column is damaged: nothing is carried on from it
+    assert same(table("t1", 3, [["Cell line", "ToolA", ""], ["HeLa", "0.91", "0.88"]], header_rows=1), NEXT)
+    assert not same(table("t1", 3, [["", "ToolA", "ToolB"], ["HeLa", "0.91", "0.88"]], header_rows=1), NEXT)
     other = table("t0", 4, [["x", "1"]])
     assert same(FIRST, other, NEXT)  # another table of its own page stands before it
     # the table before must be the last of its page: here a later table of page 3 comes between
