@@ -313,10 +313,6 @@ def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypat
     assert counts([gold[0], {**twin, "kind": "markup_table"}, *GOLD[1:]])["printed_twice"] == 0
     assert counts([gold[0], {**twin, "kind": None, "locator": {"kind": "figure"}}, *GOLD[1:]])["printed_twice"] == 1
     assert counts([GOLD[0], {**twin, "semantic": {}}, *GOLD[1:]])["printed_twice"] == 0
-    # the table's copy can print the spread after the number: one measurement still
-    spread = {**twin, "printed_value": f"{GOLD[0]['printed_value']} [0.1, 0.9]"}
-    assert counts([gold[0], spread, *GOLD[1:]])["printed_twice"] == 1
-    assert counts([gold[0], {**twin, "printed_value": "n/a"}, *GOLD[1:]])["printed_twice"] == 0
     monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
     every = counts(gold)
     assert every["printed_twice"] == 0 and every["cells"] == 3 and every["extracted"] == 2
@@ -357,3 +353,25 @@ def test_the_measures_a_printed_name_holds_are_read_with_the_vocabulary():
     assert "pearson-correlation" in e2e.measures(vocab, "Pearson Correlations of tumor-only vs tumor-normal estimates")
     assert e2e.measures(vocab, "F1 scores") == {"f1-score"} and e2e.measures(vocab, "L2 AUROC") == {"auroc"}
     assert e2e.measures(vocab, "unreported") == set() and e2e.measures(vocab, "Epitope Recovery Records (%)") == set()
+
+
+def test_a_value_folded_into_its_duplicate_is_recorded_by_the_result_that_stands_for_it(monkeypatch):
+    # the figure's reading of 0.91 (p0) is the one the gold cell pairs with; the writer kept the table's (p1, r1)
+    figure = {**pred("p0", "0.91", ["BERT", "AUC"]), "kind": "figure", "table_ref": None, "figure_id": "f1"}
+    read = Extraction(work_id="doi:10.1/x", extractor_version="v", records=[figure, pred("p2", "0.80", ["CNN", "AUC"])])
+    batch = BATCH.model_copy(update={"fates": [{"pred_id": "p0", "fate": "duplicate", "result": "r1"}]})
+
+    def counts(batch):
+        return e2e.trace_paper(make_work(), read, batch, GOLD, items(), FakeStore(), ready, {}, TRUTHS)
+
+    lost, stood = counts(BATCH), counts(batch)
+    assert (lost["extracted"], lost["recorded"]) == (2, 1) and (stood["recorded"], stood["ready"]) == (2, 1)
+    # a fate that names no standing result, or is no duplicate, records nothing
+    assert (
+        counts(BATCH.model_copy(update={"fates": [{"pred_id": "p0", "fate": "duplicate", "result": "gone"}]})) == lost
+    )
+    assert (
+        counts(BATCH.model_copy(update={"fates": [{"pred_id": "p0", "fate": "not_numeric", "result": "r1"}]})) == lost
+    )
+    monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
+    assert counts(batch)["recorded"] == 1

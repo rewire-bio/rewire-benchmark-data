@@ -5,7 +5,8 @@ For each dev gold paper a run took to the records stage, every gold cell of a pr
 traced through the stages:
 
     extracted   a value the extractor read is matched to the cell by the gold scorer
-    recorded    that value became a result record (attributes.extraction_id)
+    recorded    that value became a result record (attributes.extraction_id), or was folded as a
+                second reading of the same value into one that did
     linked      the record's evaluation names the right system: the one the current store gives
                 the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
                 supports that system, a new system the writer made, named for it. Where the
@@ -187,6 +188,13 @@ def trace_paper(
     by_pred = {r["pred_id"]: r for r in preds}
     records = [r.model_dump() for r in batch.records]
     results = {r["attributes"].get("extraction_id"): r for r in records if r["kind"] == "result"}
+    if not store_grain():
+        # a value read twice (the figure's copy and the table's) is one result: the copy the writer
+        # folded away is recorded by the result that stands for it
+        by_id = {r["id"]: r for r in results.values()}
+        for fate in batch.fates:
+            if fate.get("fate") == "duplicate" and fate.get("result") in by_id:
+                results.setdefault(fate["pred_id"], by_id[fate["result"]])
     made = {r["id"] for r in records if r["kind"] != "result"}
     view = copy.copy(store)
     view.records = {**store.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
@@ -270,13 +278,9 @@ def kind_of(cell: dict[str, Any]) -> str:
     return str(cell.get("kind") or (cell.get("locator") or {}).get("kind") or "")
 
 
-def number(printed: str) -> str | None:
-    return legacy.file("intake/records.py", "kb_intake_records").numeric(printed)[0]
-
-
 def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The traced cells with a measurement the paper prints twice counted once. Cells are one
-    measurement when the gold gives them the same printed number, system, data and metric and each
+    measurement when the gold gives them the same printed value, system, data and metric and each
     is printed in another kind of place (a figure, a table of the article, a sheet, the text). Two
     sheets or two tables that print the same value under the same names are often two measurements
     (the SNV sheet and the indel sheet), so a group with two copies of one kind is left as it is.
@@ -288,9 +292,8 @@ def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
         sem = cell.get("semantic") or {}
         system = legacy_squash(sem.get("system_printed") or "")
         measure = sem.get("metric_concept") or legacy_squash(sem.get("metric_printed") or "")
-        printed = str(cell.get("printed_value", "")).strip()
         key = (
-            number(printed) or printed,  # "30.6" in the figure is "30.6 [23.2, 38.3]" in the table
+            str(cell.get("printed_value", "")).strip(),
             system,
             legacy_squash(sem.get("dataset_printed") or ""),
             measure,

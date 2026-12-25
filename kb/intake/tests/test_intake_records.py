@@ -256,6 +256,9 @@ def test_figure_values_with_the_same_labels_are_told_apart_by_panel():
     # one value read twice is a duplicate; another value under the same labels and panel is not, and the fate says so
     assert out["counts"]["duplicate_other_value"] == 1
     assert [f.get("other_value") for f in out["fates"] if f["fate"] == "duplicate"] == [None, "37.8"]
+    # the second reading of a value names the result that stands for it; another value names none
+    stands = next(r["id"] for r in results if r["attributes"]["printed_value"] == "37.8")
+    assert [f.get("result") for f in out["fates"] if f["fate"] == "duplicate"] == [stands, None]
 
 
 def test_two_values_at_one_place_under_other_labels_are_written_once():
@@ -264,6 +267,7 @@ def test_two_values_at_one_place_under_other_labels_are_written_once():
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     assert out["counts"]["written"] == 1 and out["counts"]["duplicate"] == 1
+    assert [f["result"] for f in out["fates"] if f["fate"] == "duplicate"] == [f["result"] for f in out["fates"] if f["fate"] == "written"]
 
 
 def test_spread_columns_become_the_uncertainty_of_the_value_to_their_left():
