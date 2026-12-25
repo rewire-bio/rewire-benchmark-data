@@ -166,11 +166,14 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(p("V119/Chen20j"), {"kind": "pmlr", "value": "v119/chen20j", "work_id": "pmlr:v119/chen20j"})
         self.assertEqual(p("https://proceedings.mlr.press/v37/ioffe15.html")["work_id"], "pmlr:v37/ioffe15")
         self.assertEqual(p("pmlr:v37/ioffe15")["work_id"], "pmlr:v37/ioffe15")
+        self.assertEqual(p("http://proceedings.mlr.press/v37/ioffe15.pdf")["work_id"], "pmlr:v37/ioffe15")
+        self.assertEqual(p("proceedings.mlr.press/v37/ioffe15/ioffe15.pdf")["work_id"], "pmlr:v37/ioffe15")
         for title in ("A title with D18-1523 inside", "Attention v2/all you need", "10.18653/v1/D18-1523"):
             self.assertNotIn(p(title)["kind"], ("acl", "pmlr"))
 
     def test_a_proceedings_id_takes_its_title_and_file_from_its_page(self):
         acl = b"<meta content=\"Bleu: a Method &amp; more\" name=citation_title><meta name=other content=x>" \
+              b"<meta name='citation_doi' content='10.3115/1073083.1073135'>" \
               b"<meta content=\"http://aclanthology.org/P02-1040.pdf\" name=citation_pdf_url>"
         asked = []
 
@@ -181,6 +184,7 @@ class TestResolve(unittest.TestCase):
         self.assertEqual((rec["work_id"], rec["title"], how), ("acl:P02-1040", "Bleu: a Method & more", "id given (acl)"))
         self.assertEqual((asked, resolve.work_id(rec)), (["https://aclanthology.org/P02-1040/"], "acl:P02-1040"))
         self.assertEqual(agent.start_url(rec), "https://aclanthology.org/P02-1040/")
+        self.assertEqual(rec["aliases"], ["doi:10.3115/1073083.1073135"])
         found = sources.proceedings(rec)
         self.assertEqual((found[0]["url"], found[0]["via"], found[0]["role_hint"]),
                          ("https://aclanthology.org/P02-1040.pdf", "acl-anthology", "article-pdf"))

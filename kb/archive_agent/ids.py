@@ -21,7 +21,7 @@ ACL_ID = r"(\d{4}\.[a-z0-9]+-[a-z0-9]+\.\d+|[A-Z]\d{2}-\d{4})"
 ACL = re.compile(rf"^(?:acl:\s*|(?:https?://)?(?:www\.)?aclanthology\.org/){ACL_ID}(?:\.pdf|/)?$|^{ACL_ID}$", re.I)
 # PMLR: v119/chen20j, alone on the line, after "pmlr:" or in a proceedings address
 PMLR_ID = r"(v\d+)/([a-z][a-z0-9-]*\d\d[a-z]{0,2})"
-PMLR = re.compile(rf"^(?:pmlr:\s*|(?:https?://)?proceedings\.mlr\.press/)?{PMLR_ID}(?:\.html|/.*)?$", re.I)
+PMLR = re.compile(rf"^(?:pmlr:\s*|(?:https?://)?proceedings\.mlr\.press/)?{PMLR_ID}(?:\.html|\.pdf|/.*)?$", re.I)
 
 
 def clean_doi(doi: str) -> str:
