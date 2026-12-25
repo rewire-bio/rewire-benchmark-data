@@ -115,14 +115,16 @@ def continued(document: Document) -> Document:
     return document.model_copy(update={"tables": tables}) if changed else document
 
 
-STARTS_AS_A_NUMBER = re.compile(r"\s*[-+\u2212\u00b1]?\.?\d")
+# A printed number with what may stand around it (sign, percent, spread, interval, footnote mark)
+# and no word: "3.8-0-ge9d8068" is a version, not a number.
+NUMBER_CELL = re.compile(r"(?=.*\d)[\s\d.,%+\-\u2212\u2013\u00b1()/\[\]eE\u00d7^*\u2020\u2021\u00a7]+")
 
 
 def names_every_column(table: Table) -> bool:
-    """Whether a header cell with text stands over every column whose body cells hold numbers.
+    """Whether a header cell with text stands over every column that has a number in a body cell.
     Label columns may go unnamed ("Method" and a blank beside it), value columns may not."""
     named = {col for c in table.cells if c.header and c.text.strip() for col in range(c.col, c.col + c.col_span)}
-    valued = {c.col for c in table.cells if not c.header and STARTS_AS_A_NUMBER.match(c.text)}
+    valued = {c.col for c in table.cells if not c.header and NUMBER_CELL.fullmatch(c.text)}
     return valued <= named
 
 

@@ -63,6 +63,8 @@ def test_only_a_headless_first_table_of_the_next_page_with_the_same_columns_is_c
     # a second label column may go unnamed, and a header of two rows names a column in either
     wide = [["Method", "", "F1"], ["GATK", "SNP", "0.91"]]
     assert not same(table("t1", 3, wide, header_rows=1), table("t2", 4, [["GATK", "indel", "0.70"]]))
+    version = [["Tool", "F1", ""], ["GATK", "0.91", "3.8-0-ge9d8068"]]
+    assert not same(table("t1", 3, version, header_rows=1), NEXT)  # a version string is no number
     two = [["", "Called", ""], ["Dataset", "", "Recall"], ["HG001", "12", "0.91"]]
     assert not same(table("t1", 3, two, header_rows=2), NEXT)
     other = table("t0", 4, [["x", "1"]])
