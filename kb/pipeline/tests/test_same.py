@@ -111,6 +111,8 @@ def test_a_run_asks_once_which_names_are_one_thing_and_keeps_the_answer(tmp_path
     done = curate.curate(listed, schema_file, out, run, archive=fetched, same=said, cap_usd=2.0)
     assert done["entities"] == 3 and asked == [(["dataset", "tool"], [("TA", "Tool A")], 2.0)]
     assert json.loads((out / "same-names.json").read_text()) == [GROUP]
+    stored = out / "root" / "derived" / "same-names"
+    assert [json.loads(p.read_text()) for p in stored.glob("*.json")] == [[GROUP]]
     report = (out / "report.md").read_text()
     assert "2 names were joined into 1 entities" in report and "- tool: Tool A = TA. TA is  its short form" in report
     # the file is there now, perhaps edited: a second run uses it and asks nothing

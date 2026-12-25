@@ -28,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import database
+from kb.pipeline import database, export
 from kb.pipeline import schema as schema_mod
 
 ARTICLE = ("article-xml", "article-html", "article-pdf")
@@ -278,6 +278,9 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     except Exception as error:  # the rows are read: a naming session that fails must not cost the database
         groups, unjoined = [], f"{type(error).__name__}: {error}"
     held = database.write(schema, rows, out / f"{schema.name}.sqlite", groups)
+    stored = root / "derived" / export.SAME / f"{schema.name}.json"  # where `pipeline export` reads the groups
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    stored.write_text(json.dumps(groups, indent=1, ensure_ascii=False) + "\n")
     database.export(rows, out / "rows")
     text = report(collected, latest_report(root), held, out)
     if unjoined:

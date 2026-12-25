@@ -50,7 +50,7 @@ def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path
     seen = export.export(root, path, HEAD)
     assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
     assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
-    assert tables(path) == sorted(["made_by", "meta", "name", *export.TABLES, *export.CORPUS])
+    assert tables(path) == sorted(["made_by", "meta", "name", "same_name", *export.TABLES, *export.CORPUS])
 
 
 def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root, tmp_path):  # noqa: F811
@@ -324,3 +324,29 @@ def test_a_paper_stored_under_a_merged_id_is_exported_under_the_id_that_stays(ro
     ]
     assert rows(path, "select count(*) n from value where work_id = 'doi:10.1/stays'") == [{"n": 3}]
     assert rows(path, "select count(*) n from output where stage = 'archive'") == [{"n": 1}]
+
+
+def test_the_names_said_to_be_one_thing_are_exported_for_the_rows_that_print_them(root, tmp_path):  # noqa: F811
+    """A group `pipeline curate` stored is exported under its first name an exported row prints; a
+    name no exported row prints, a group left with one name and another schema's groups stay out."""
+    put(root, PAPER, "rows", {"work_id": PAPER, "schema_name": "scores", "rows": [
+        {"table": "score", "fields": {"tool": {"value": "Tool Q"}, "value": {"value": "1"}}},
+        {"table": "score", "fields": {"tool": {"value": "TQ"}}},
+    ]})  # fmt: skip
+    folder = root / "derived" / export.SAME
+    folder.mkdir(parents=True)
+    groups = [
+        {"kind": "tool", "names": ["Unseen Q", "Tool Q", "TQ"], "why": LONG},
+        {"kind": "tool", "names": ["Tool Q", "Elsewhere"]},
+    ]
+    (folder / "scores.json").write_text(json.dumps(groups))
+    (folder / "other.json").write_text(json.dumps([{"kind": "tool", "names": ["Tool Q", "TQ"]}]))
+    path = tmp_path / "x.sqlite"
+    seen = export.export(root, path, HEAD)
+    found = rows(path, "select schema, kind, entity, printed, head from same_name order by printed")
+    assert found == [
+        {"schema": "scores", "kind": "tool", "entity": "Tool Q", "printed": "TQ", "head": HEAD},
+        {"schema": "scores", "kind": "tool", "entity": "Tool Q", "printed": "Tool Q", "head": HEAD},
+    ]
+    assert seen["rows"]["same_name"] == 2
+    assert all(len(r["why"]) <= export.QUOTE for r in rows(path, "select why from same_name"))
