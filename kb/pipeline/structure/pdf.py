@@ -169,20 +169,28 @@ def runs(text: str, lines: list[list[Word]]) -> list[Box]:
         if li + 1 < len(lines):
             below = next((k for k, w in enumerate(lines[li + 1]) if left <= w["x0"] <= right), None)
             steps += [(li + 1, below)] if below is not None else []
+        before = len(found)
+        follow(steps, got, sofar)
+        if len(found) > before:
+            return
         # A value's interval is printed in brackets centred under it, so it may start left of the
         # value, and the row's own label may sit on a line between the two. Only a bracketed part is
-        # looked for this way: any word under any word would give a short label many places.
-        high = got[-1]["bottom"] - got[-1]["top"]
+        # looked for this way, and only where the text is not printed the plain way from here: any
+        # word under any word would give one cell many places.
+        high, under = got[-1]["bottom"] - got[-1]["top"], []
         for down in (1, 2):
             if li + down >= len(lines) or (
                 down == 2 and lines[li + 2][0]["top"] - got[-1]["bottom"] > high + LINE_SLACK
             ):
                 break
-            steps += [
+            under += [
                 (li + down, k)
                 for k, w in enumerate(lines[li + down])
                 if w["text"][:1] in OPENING and w["x0"] <= right and w["x1"] >= left and (li + down, k) not in steps
             ]
+        follow(under, got, sofar)
+
+    def follow(steps: list[tuple[int, int]], got: list[Word], sofar: str) -> None:
         for a, b in steps:
             more = sofar + squash(lines[a][b]["text"])
             if target.startswith(more):
