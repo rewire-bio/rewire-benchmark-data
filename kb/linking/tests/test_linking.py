@@ -525,6 +525,15 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     files = [{**cell, "cell_id": "in-file", "locator": {"file": "tables/Table1.tsv"}},
              {**cell, "cell_id": "other-file", "locator": {"file": "tables/Table7.tsv"}}]
     assert set(benchmark.cell_truth(store, files, paper, support)) == {"in-file"}
+    # nor is a result read in one numbered table joined to an equal number in another table or figure
+    results["r-a2"]["attributes"]["source_locator"] = "Supplementary Table 2, row 'NewNet', column 'DO6144'"
+    figure = {**cell, "row_labels": ["DO38547"], "column_headers": ["NewNet"], "locator": {"sheet": "Figure 3", "file": "a.xlsx"}}
+    tables = [{**figure, "cell_id": "other-sample"}, {**figure, "cell_id": "plotted", "row_labels": ["DO6144"]},
+              {**figure, "cell_id": "own-table", "locator": {"sheet": "Table S2", "file": "a.xlsx"}},
+              {**figure, "cell_id": "by-caption", "locator": {"file": "a.pdf"}, "caption": "Fig. 3 | F1 per sample"},
+              {**figure, "cell_id": "unnumbered", "locator": {"sheet": "results", "file": "a.xlsx"}}]  # fmt: skip
+    assert set(benchmark.cell_truth(store, tables, paper, support)) == {"plotted", "own-table", "unnumbered"}
+    assert benchmark.numbered("Supp. Table 2, Table S2 and Extended Data Fig. 3") == {("table", "s2"), ("figure", "e3")}
     results["r-a2"]["attributes"]["source_locator"] = ""
     assert "no-result" not in got and "other-row" not in got
     # a cell two results place differently is left out, unless a name on the cell settles it
