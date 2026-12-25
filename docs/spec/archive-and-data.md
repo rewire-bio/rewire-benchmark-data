@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.9, 2026-12-25. Owner: Tim Richardson.
+Version 3.10, 2026-12-25. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -25,7 +25,7 @@ A gap means today's code or data may break the rule. New work MUST NOT add to it
 | Layer | Holds | May decide | Where |
 | --- | --- | --- | --- |
 | 1. Primary sources | The original files, byte for byte, and what each one is | Nothing about content | `archive/` in the bucket |
-| 2. Data indexes | What is in the archive (the bucket index), and what each source prints (the source store) | Nothing about meaning | `index/` and `derived/structure/` in the bucket |
+| 2. Data indexes | What is in the archive (the bucket index), and what each source prints (the source store, which is the corpus, section 6.3) | Nothing about meaning | `index/` and `derived/structure/` in the bucket |
 | 3. Structured data | Which system, benchmark, metric and value a printed cell stands for | Meaning, citing layer 2 addresses | `derived/<stage>/` in the bucket, then `data/entities/` and `data/evidence/` in git |
 
 | Id | Rule | Enforced by |
@@ -445,6 +445,32 @@ Schema: [document.schema.json](../../kb/pipeline/structure/document.schema.json)
 | S9 | Every hit from `find`, `cells` and `context` MUST carry the address to cite. | `kb/pipeline/tests/test_structure.py::test_context_gives_the_caption_headings_and_row_labels_of_a_cell` |
 | S10 | Extraction, linking and metric steps, agents included, MUST read sources only through `Index` and MUST NOT open or parse a source file. | Gap G3 |
 
+### 6.3 The corpus
+
+The source store is the corpus: one document per work, each passage and cell with its address into the
+archived file. There is no second copy of the text in another format. Everything computed over the text
+(names, vectors, groups of names, relations, topics) is a pass over the corpus, and its output is stored.
+
+A pass is one of two kinds. A per-work pass reads one work's document and writes one stage output
+(section 8.1), so a new work costs one work of computing. A whole-corpus pass reads the stored per-work
+outputs of every work and writes one output for the set:
+
+```text
+derived/corpus/<pass>/<version>/<input hash>/
+  manifest.json       pass, version, each input (stage, version, work id, sha256), input hash, created_at
+  ...                 the pass's files, each named in the manifest with its sha256 and bytes
+derived/corpus/<pass>/current.json    the version and input hash to read
+```
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| C1 | The source store MUST be kept in the bucket for every work with a full text or data files, at the current parser version. Adding a work to the archive adds its document and changes no other work's. | Gap G17 |
+| C2 | The corpus MUST be rebuildable whole from the archive by one command, and every per-work pass from the corpus by one command. | Gap G17. The store alone: `kb/pipeline/tests/test_structure.py::test_rule_the_store_depends_on_no_later_stage_and_calls_no_model` |
+| C3 | When the archive gains a work, every per-work pass with no stored output for it at its current version MUST run, and then every whole-corpus pass. A pass MUST have a limit per work, and what the limit left out MUST be counted in its output. | Gap G17 |
+| C4 | Every item a pass writes MUST name the passage, cell or table it rests on, by the id in the document named in the output's `inputs`, so that its address follows from the document. An item that reaches a record or the export MUST carry the address itself (L2). | Gap G18 |
+| C5 | A whole-corpus output MUST be written whole under the hash of its inputs and MUST NOT be changed in place. Its manifest MUST list every input. The same inputs and code MUST give the same files; a judgement by a model or an agent is a stored input of its own, not part of the pass. | Gap G18 |
+| C6 | A file that holds the text of the corpus, a search database over all works included, is private (L3). Vectors of passages are private as well, because text can be recovered from them. | Gap G18 |
+
 ## 7. The address
 
 An address names one place in one archived file. It points into the original, so it outlives any parser.
@@ -514,6 +540,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
 | P9 | A stage that reads the record store MUST key its output by every part of the store it reads. | Gap G15 |
 | P10 | A rerun MUST replace what was published for a paper whole. Nothing is merged into an earlier export. | `kb/pipeline/tests/test_export.py::test_rule_every_row_says_where_it_came_from_and_a_new_export_replaces_the_old` |
+| P15 | An output that is not JSON (vectors, a database) MUST be a file beside its envelope, `<derived file name>.<name>.<ext>`, in a standard format (`.npy`, `.parquet`, `.sqlite`). The envelope's payload MUST name each such file with its `sha256`, `bytes`, format and, for vectors, the model with its revision, the dimension, the number type and what each row is, by passage or cell id in the order of the rows. A reader MUST check the hash, and MUST NOT read such a file without its envelope. | Gap G18 |
 
 ### 8.1.1 Reading stage outputs
 
@@ -599,6 +626,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `index/` | 2 | `archive-build.yml` | In force |
 | `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link reads it behind a setting, the metric step and the agents not yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
+| `derived/corpus/<pass>/` | 2 and 3 | The whole-corpus passes | Section 6.3. Not written yet (G18) |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
 | `backups/git/<owner>/<repository>/<run id>/` | None | `repo-backup.yml` | Every ref of a repository as one git bundle, never overwritten |
 | `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
@@ -640,6 +668,8 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |
 | G15 | The link and records stages read stored evaluations and results that are not in their input hash (rule P2 covers the entity files only); a change to those does not rerun them. | The stages keying their output by the stored evaluations and results they read for the paper, or by a hash of those files where rerunning every paper on each merged batch is acceptable |
 | G16 | A value read from a figure image has no address finer than the figure, and some extraction records from text or figures carry none at all; these are named by extraction record only. The `rows` stage counts them (`uncelled_without_an_address`). | Every extraction record carrying an `Address` |
+| G17 | The source store is kept in the bucket for 48 of 719 papers (25 December); the rest were built and thrown away, so stored mentions point into documents that are stored nowhere. No workflow runs the passes when a work is added. | The structure stage's output kept for every work, and one workflow after the archive build that runs each per-work pass with no stored output and then the whole-corpus passes |
+| G18 | No pass writes a whole-corpus output in the layout of section 6.3 (the tables over all mentions are built on the machine that serves them), and no stage writes a file beside its envelope yet. | The first whole-corpus pass and the embeddings stage, each with tests for C4 to C6 and P15 |
 
 ## 12. Standards
 
