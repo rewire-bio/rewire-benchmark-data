@@ -17,6 +17,7 @@
                                                              # and an agent's verdict on those without
     uv run pipeline run --all --schema my-schema.json        # also the `rows` stage: tables as rows of that schema
     uv run pipeline database --schema my-schema.json --out papers.sqlite   # those rows as one database
+    uv run pipeline curate --papers ids.txt --schema my-schema.json --out out/   # papers to a database in one go
     uv run pipeline serve --root .pipeline                   # every stored output, over MCP (serve.py)
     uv run pipeline export --root .pipeline --out extracted.sqlite --index index/
                                                              # the extracted data as one file to publish (export.py)
@@ -31,12 +32,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import corpus, database, e2e, events, legacy, runner, trace
+from kb.pipeline import corpus, curate, database, e2e, events, legacy, runner, trace
 from kb.pipeline import export as export_mod
 from kb.pipeline import mentions as mentions_mod
 from kb.pipeline import schema as schema_mod
@@ -248,6 +250,17 @@ def main(argv: list[str] | None = None) -> int:
     ents.add_argument("--top", type=int, default=0, help="judge this many of the most frequent names with no record")
     ents.add_argument("--curator", default="", help="<provider>:<model> of the agent that judges them")
     ents.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for the curation sessions")
+    cur = sub.add_parser("curate", help="a list of papers and a schema file in, one database and a report out")
+    cur.add_argument("--papers", type=Path, required=True, help="a file with a DOI, PMC id or arXiv id per line")
+    cur.add_argument("--schema", type=Path, required=True, help="the schema file whose tables are filled")
+    cur.add_argument("--out", type=Path, required=True, help="folder for the files, the database and the report")
+    cur.add_argument(
+        "--model",
+        default="subscription:claude-sonnet-5-5",
+        help="the reader of tables, as <provider>:<model>, unless PIPELINE_ROWS is set",
+    )
+    cur.add_argument("--cap-usd", type=float, default=5.0, help="spend cap for paid model calls")
+    cur.add_argument("--workers", type=int, default=1)
     base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
     base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
@@ -255,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
     base.add_argument("--rows", type=Path, help="also write one JSONL file of rows per paper to this folder")
     run = sub.choices["run"]
     run.add_argument("--schema", type=Path, help="a schema file: adds the rows stage, which fills its tables")
+    run.add_argument(
+        "--schema-only",
+        action="store_true",
+        help="with --schema: run only the rows stage and the stages it reads (archive, structure)",
+    )
     run.add_argument(
         "--figures",
         action="store_true",
@@ -329,6 +347,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(trace.render(trace.read(path), args.paper, args.stage, args.full))
         return 0
+    if args.command == "curate":
+        os.environ.setdefault("PIPELINE_ROWS", args.model)
+        done = curate.curate(args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers)
+        print(json.dumps(done, indent=1))
+        print((args.out / "report.md").read_text())
+        return 0 if done["rows"] else 1
     if args.command == "database":
         schema, sha = schema_mod.load(args.schema)
         papers = database.stored_rows(args.root, sha)
@@ -360,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.schema:
         stages.append(RowsStage(args.schema, figures=args.figures))
-        if args.start == "rows":
+        if args.start == "rows" or args.schema_only:
             # a run of the rows stage alone needs only the stages it reads, and theirs
             needed = {"rows"}
             for stage in reversed(stages):

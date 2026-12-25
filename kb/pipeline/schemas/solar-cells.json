@@ -1,0 +1,50 @@
+{
+ "name": "solar-cells",
+ "description": "Photovoltaic performance of solar cell devices that a paper reports: one row per device or device condition.",
+ "tables": {
+  "device": {
+   "description": "One solar cell device, or one condition of a device series, with the photovoltaic parameters measured or simulated for it. A row needs at least the power conversion efficiency or one of the other three parameters.",
+   "fields": {
+    "device": {
+     "type": "text",
+     "required": true,
+     "description": "What tells this device apart from the others in the paper: the treatment, additive, material or condition, in the paper's words (for example Control, or the name of the passivation agent)."
+    },
+    "absorber": {
+     "type": "name",
+     "entity": "material",
+     "description": "The light-absorbing material of the device, as the paper writes its composition (for example a perovskite formula). Papers usually state it in the text, not in the table.",
+     "required": true
+    },
+    "pce": {
+     "type": "number",
+     "description": "Power conversion efficiency, as printed, in percent."
+    },
+    "voc": {
+     "type": "number",
+     "description": "Open-circuit voltage, as printed."
+    },
+    "unit_voc": {
+     "type": "text",
+     "description": "The unit the open-circuit voltage is printed in."
+    },
+    "jsc": {
+     "type": "number",
+     "description": "Short-circuit current density, as printed."
+    },
+    "unit_jsc": {
+     "type": "text",
+     "description": "The unit the short-circuit current density is printed in."
+    },
+    "ff": {
+     "type": "number",
+     "description": "Fill factor, as printed."
+    },
+    "scan": {
+     "type": "text",
+     "description": "The scan direction (forward or reverse) or whether the value is the best device or an average, when the table says."
+    }
+   }
+  }
+ }
+}

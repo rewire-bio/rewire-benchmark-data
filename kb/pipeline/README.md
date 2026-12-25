@@ -184,6 +184,42 @@ message cut to 500 characters, a stage's traceback whole. A call refused at the 
 The model session, the agent runner and the PDF table reader are watched from `cli.py`, through the
 makers the stages already take from the run's settings, so watching changes no stage's version.
 
+## From a list of papers to a database (`pipeline curate`)
+
+One command takes papers on one topic and a schema file and writes a database:
+
+```sh
+uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
+    --schema kb/pipeline/schemas/solar-cells.json --out out/solar-cells
+```
+
+| You give | What it is |
+|---|---|
+| `--papers` | a text file with one DOI, PMC id or arXiv id per line (`#` starts a comment) |
+| `--schema` | a schema file: the tables you want and, for each field, a type and a description (next section) |
+| `--out` | a folder; everything is kept there and a second run takes up where the first stopped |
+
+| It writes under `--out` | |
+|---|---|
+| `<schema name>.sqlite` | a table per table of the schema, `entity` and `entity_name` (each distinct name once, with the papers that print it), `source` (the file and place each value was read from) and `paper` |
+| `rows/` | the same rows as one JSONL file per paper |
+| `report.md` | per paper: collected or why not, tables found, tables that held records, rows, rows lacking a required field; then each failure with its reason |
+| `collect/`, `objects/`, `works.jsonl`, `root/` | the files fetched and the stored stage outputs, which `pipeline serve --root <out>/root` serves |
+
+It joins three steps that exist on their own: the archive agent's open sources fetch each paper's files
+(`kb/archive_agent`, no model, no upload; open-access papers only), the stages `archive`, `structure` and
+`rows` run over them, and `pipeline database` writes the file. The reader of tables is
+`--model <provider>:<model>` (default `subscription:claude-sonnet-5-5`, which runs on the Claude
+sign-in of the machine and spends nothing), or `PIPELINE_ROWS` when set.
+
+The example is ten open-access papers on perovskite solar cells and one that prints no table. On
+25 December 2026 it collected all eleven in about fifteen minutes and wrote 90 device rows from ten of
+them, with efficiency, voltage, current density and fill factor as printed and the absorber material
+read from the text for six papers.
+
+What it does not do yet: read values printed only in the text or in a figure (a paper with no table
+gives no rows, and the report says so), fetch a paper that is not open access, or propose a schema.
+
 ## Rows of a schema file (`--schema`)
 
 The stages above write the benchmark-result records of this repository. `--schema <file>` adds one more
