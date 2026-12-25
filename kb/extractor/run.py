@@ -194,6 +194,25 @@ def typed(file: dict, read_object) -> dict:
     return file
 
 
+TABLE_WRAP = re.compile(rb"<table-wrap[\s>].*?</table-wrap>", re.S)
+
+
+def pictured_tables(raw: bytes) -> bool:
+    """Whether an article's markup holds a table as a picture: a table-wrap with no row in it. The
+    table's numbers are then nowhere in the markup, only on the PDF's page."""
+    return any(b"<tr" not in wrap for wrap in TABLE_WRAP.findall(raw))
+
+
+def with_table_pages(files: list[dict], read_object) -> list[dict]:
+    """The PDF kept beside markup for its figures is also read for its tables where the markup
+    holds a table as a picture."""
+    kept = [f for f in files if f.get("role") == pipeline.pages.FIGURES_ONLY]
+    markup = [f for f in files if f.get("role") == "main article" and f["path"].endswith(".xml")]
+    if not kept or not any(pictured_tables(read_object(f["sha256"])) for f in markup):
+        return files
+    return [{**f, "role": pipeline.pages.FIGURES_AND_TABLES} if f in kept else f for f in files]
+
+
 def own_repositories(work: dict) -> list[tuple[str, str | None]]:
     """The paper's own repositories as (URL, commit to read or None for the head), in URL order."""
     own = {r["url"]: r.get("commit") for r in work.get("code_repositories") or [] if r.get("relation") == "own"}
@@ -236,6 +255,7 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     if not files or any(read_object(f["sha256"]) is None for f in files):
         return None
     files = [typed(f, read_object) for f in files]
+    files = with_table_pages(files, read_object)
     from_repos, repositories, blobs = repository_files(work, get) if get else ([], [], {})
     if blobs:
         files, stored = files + from_repos, read_object

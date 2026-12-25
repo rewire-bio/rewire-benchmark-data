@@ -90,6 +90,8 @@ def page_image(path: Path, number: int, page, dpi: int) -> dict:
 
 
 FIGURES_ONLY = "article figures"  # manifest role of a PDF kept beside the article's markup
+# ... and of one whose markup holds a table as a picture: its table pages are read too
+FIGURES_AND_TABLES = "article figures and tables"
 
 
 def figures_only(folder: Path) -> set[str]:
