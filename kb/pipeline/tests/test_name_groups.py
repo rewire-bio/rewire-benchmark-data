@@ -64,6 +64,22 @@ def test_a_name_joins_the_record_of_its_head_when_the_noun_allows_the_kind(group
     assert members["clinvarvariants"] == ("clinvarvariants", "")
 
 
+def test_a_record_that_holds_only_the_short_form_is_reached_from_the_long_form():
+    names = sqlite3.connect(":memory:")
+    names.executescript(
+        "create table name(key text primary key, name text, kind text, papers int, mentions int, proper int, held int);"
+        "create table holds(key text, record text, kind text, name text); create table short(short text, key text);"
+        "insert into name values('nucleotidetransformer', 'Nucleotide Transformer', 'system', 3, 9, 1, 1);"
+        "insert into name values('nucleotidetransformermodels', 'Nucleotide Transformer models', 'system', 2, 2, 1, 0);"
+        "insert into holds values('nt', 'm-nt', 'system', 'NT'); insert into short values('nt', 'nucleotidetransformer');"
+    )
+    links = name_groups.build(names).execute("select key, record, how from link order by key").fetchall()
+    assert links == [
+        ("nucleotidetransformer", "m-nt", "spelling"),
+        ("nucleotidetransformermodels", "m-nt", "noun"),
+    ]
+
+
 def test_the_summary_counts_what_the_groups_add(groups):
     said = name_groups.summary(groups)
     assert said["names"] == len(PRINTED) and said["parts"] == 1

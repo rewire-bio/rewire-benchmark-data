@@ -72,6 +72,9 @@ def build(names: sqlite3.Connection) -> sqlite3.Connection:
     held = defaultdict(list)
     for key, record, kind, name in names.execute("select key, record, kind, name from holds order by record, name"):
         held[key].append((record, kind, name))
+    # a record may hold only the short form of a name the papers also write out
+    for short, key in names.execute("select short, key from short order by short"):
+        held[key] += [link for link in held.get(short, []) if link not in held[key]]
     for key, name, kind, papers in counted:
         rest, noun, part = head(name)
         grp = squash(rest)
