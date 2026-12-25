@@ -636,3 +636,18 @@ def test_a_stage_runs_without_an_output_it_can_do_without(tmp_path: Path, ctx) -
     # only an output the stage can do without may be absent: a missing required one still fails loudly
     with pytest.raises(KeyError):
         runner.run([make_work()], [Fake("lone", ("structure",))], Store(tmp_path / "lone"), ctx)
+
+
+def test_a_printed_number_is_also_stored_as_a_number(tmp_path: Path, schema_file: Path) -> None:
+    read = database.number_of
+    assert read("17.10 \u00b1 0.50 (17.7)") == (17.1, 0.5) and read("0.953") == (0.953, None)
+    assert read("1,234.5") == (1234.5, None) and read("\u22123.2e2") == (-320.0, None)
+    assert read("1.2 \u00d7 10\u22123 \u00b1 4 x 10^-4") == (0.0012, 0.0004) and read("< 0.05") == (0.05, None)
+    assert read("n.d.") == (None, None) and read("") == (None, None) and read("5 +/- 1") == (5.0, 1.0)
+    schema, sha = schema_mod.load(schema_file)
+    one = Rows(work_id="doi:10.1/a", schema_sha256=sha, rows=[
+        a_row("score", tool="Tool-A", value="0.90 \u00b1 0.02"), a_row("score", tool="Tool-B"),
+    ])  # fmt: skip
+    database.write(schema, [one], tmp_path / "n.sqlite")
+    held = sqlite3.connect(tmp_path / "n.sqlite").execute("select value, value_number, value_spread from score")
+    assert held.fetchall() == [("0.90 \u00b1 0.02", 0.9, 0.02), (None, None, None)]

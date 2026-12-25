@@ -202,7 +202,7 @@ uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
 
 | It writes under `--out` | |
 |---|---|
-| `<schema name>.sqlite` | a table per table of the schema, `entity` and `entity_name` (each distinct name once, with the papers that print it), `source` (the file and place each value was read from) and `paper` |
+| `<schema name>.sqlite` | a table per table of the schema (each field as printed; a `number` field also as `<field>_number` and, after a plus-minus sign, `<field>_spread`), `entity` and `entity_name` (each distinct name once, with the papers that print it), `source` (the file and place each value was read from) and `paper` |
 | `rows/` | the same rows as one JSONL file per paper |
 | `report.md` | per paper: collected or why not, tables found, tables that held records, rows, rows lacking a required field; then each failure with its reason |
 | `collect/`, `objects/`, `works.jsonl`, `root/` | the files fetched and the stored stage outputs, which `pipeline serve --root <out>/root` serves |
