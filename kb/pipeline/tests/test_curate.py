@@ -96,7 +96,17 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
     assert "6 papers asked for, 3 collected, 1 gave rows. The database holds 1 rows and 1 entities." in report
     assert "| pmc:PMC1 | archived | 2 | 1 | 1 | 0 |" in report and "| PMC7 | not_found |  |  |  |  |" in report
     assert "- pmc:PMC2: stage rows error. the reader stopped" in report
-    assert "- pmc:PMC2: prints no table in the files collected, so it gave no rows." in report
+    assert "- pmc:PMC2: prints no table in the files collected, and no record was read from its text" in report
+
+    # a paper read from its text is not listed as giving nothing, and one with tables but no rows says so
+    def paper(work_id: str, tables: int, rows: int) -> dict:
+        scored = [("structure", {"tables": tables}), ("rows", {"tables_with_records": 0, "rows": rows})]
+        stages = [{"stage": s, "status": "ok", "eval": {"metrics": m}} for s, m in scored]
+        return {"work_id": work_id, "stages": stages}
+
+    got = [{"work_id": w, "request": w, "status": "archived", "reason": ""} for w in ("pmc:PMC1", "pmc:PMC2")]
+    told = curate.report(got, {"papers": [paper("pmc:PMC1", 0, 4), paper("pmc:PMC2", 3, 0)]}, {}, out)
+    assert "pmc:PMC1:" not in told and "- pmc:PMC2: has no table that holds a record, and no record" in told
     assert "- pmc:PMC5: not collected (not_found). no article file among the files fetched" in report
     assert "- PMC9: not collected (error). OSError: no network" in report
     # a second run fetches nothing that was fetched before, and asks again for what was not found

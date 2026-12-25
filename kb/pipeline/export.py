@@ -174,6 +174,7 @@ def _rows(payload: dict) -> Iterator[tuple[str, Row]]:
                     if v.get("printed_at")
                 },
                 "not_from_a_cell": {f: v["origin"] for f, v in fields.items() if v.get("origin")},
+                "given_as_text": {f: v.get("quoted_in") for f, v in fields.items() if v.get("given")},
             },
         )
 
@@ -204,7 +205,7 @@ TABLES: dict[str, tuple[str, ...]] = {
     "record": ("id", "kind", "name", "status", "source_ids", "links", "attributes"),
     "fate": ("pred_id", "fate", "result", "evaluation", "system", "of", "metric_label"),
     "comparison": ("pinned", "comparison_ready", "results", "lacking"),
-    "row": ("schema", "table", "row", "source_table", "fields", "addresses", "not_from_a_cell"),
+    "row": ("schema", "table", "row", "source_table", "fields", "addresses", "not_from_a_cell", "given_as_text"),
 }  # fmt: skip
 
 # The tables counted over every exported paper, as kb/pipeline/corpus_db.py names their fields: the

@@ -10,6 +10,7 @@ fit takes from a caption are.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,14 @@ def shown(passages: list[Passage]) -> str:
     return "\n".join(lines)
 
 
+def printed(text: str, body: str, whole: bool) -> bool:
+    """Whether a passage prints a text. A number has to be printed whole: 25.3 is not in "25.39"."""
+    key = flat(text)
+    if not whole:
+        return key in body
+    return re.search(rf"(?<![\d.]){re.escape(key)}(?!\d|\.\d)", body) is not None
+
+
 def record_of(args: dict, schema: Schema, texts: dict[str, str], where: Callable[[str], str | None]) -> Row | str:
     """The row a `record` call gives, or why it is refused."""
     table, passage, given = args.get("schema_table"), str(args.get("passage", "")), args.get("fields")
@@ -68,7 +77,7 @@ def record_of(args: dict, schema: Schema, texts: dict[str, str], where: Callable
         if not text:
             continue
         number = spec[name].type == "number"
-        place = passage if flat(text) in texts[passage] else None if number else where(text)
+        place = passage if printed(text, texts[passage], number) else None if number else where(text)
         if place is None and number:
             return f"{name}: {text!r} is not printed in passage {passage}; every number of a record is in its passage"
         if place is None:

@@ -57,6 +57,11 @@ def test_a_record_is_taken_only_as_the_paper_prints_it() -> None:
     )
     assert "no field 'score'" in made(score="0.93")
     assert "every number of a record is in its passage" in made(passage="p2", value="0.93", tool="Tool Q")
+    # a number is printed whole: part of a longer number is not it
+    assert "every number of a record is in its passage" in made(value="0.9", tool="Tool Q")
+    assert "every number of a record is in its passage" in made(value="93", tool="Tool Q")
+    assert prose.printed("0.81", "against 0.81.", True) and not prose.printed("0.8", "against 0.81.", True)
+    assert prose.printed("25.3", "a PCE of 25.3% (25.39 certified)", True)
     assert "does not print 'Tool Z'" in made(value="0.93", tool="Tool Z")
     assert "is not one of own, quoted" in made(value="0.93", kind="baseline")
     assert "needs at least one of the table's numbers" in made(tool="Tool Q")

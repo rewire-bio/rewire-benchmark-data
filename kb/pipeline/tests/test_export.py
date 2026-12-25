@@ -265,6 +265,7 @@ def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # 
     payload = {"work_id": PAPER, "schema_name": "scores", "rows": [{"table": "score", "source_table": "t1", "fields": {
         "value": {"value": "0.91", "printed_at": [address]},
         "data": {"value": "Set F", "origin": "figure", "records": ["v1"]},
+        "tool": {"value": "Tool Q", "given": True, "quoted_in": "p4"},
     }}]}  # fmt: skip
     put(root, PAPER, "rows", payload, at="2026-12-24T03:00:00Z")
     # the same paper filled against a second schema: both are exported, each under its own version
@@ -278,10 +279,12 @@ def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # 
     ]
     assert len(rows(out, "select version from output where stage = 'rows'")) == 2
     (row,) = rows(
-        out, """select "schema", "table", fields, addresses, not_from_a_cell from row where "schema" = 'scores'"""
+        out,
+        """select "schema", "table", fields, addresses, not_from_a_cell, given_as_text from row where "schema" = 'scores'""",
     )
     assert (row["schema"], row["table"]) == ("scores", "score")
-    assert json.loads(row["fields"]) == {"data": "Set F", "value": "0.91"}
+    assert json.loads(row["fields"]) == {"data": "Set F", "tool": "Tool Q", "value": "0.91"}
+    assert json.loads(row["given_as_text"]) == {"tool": "p4"}
     assert json.loads(row["addresses"]) == {"value": [{k: v for k, v in address.items() if k != "exact"}]}
     assert json.loads(row["not_from_a_cell"]) == {"data": "figure"}
 
