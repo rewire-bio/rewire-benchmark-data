@@ -73,6 +73,46 @@ def headed(doc: Extraction, document: Document, placed: list[dict[str, Any]]) ->
     return doc.model_copy(update={"records": [changed.get(r.pred_id, r) for r in doc.records]})
 
 
+PAGE = re.compile(r"page=(\d+)&")
+
+
+def page_of(table: Table) -> tuple[str, str, int] | None:
+    """The file and page a PDF table is printed on (from its first cell), None for any other table."""
+    first = next((c.address for c in table.cells if c.address.kind == "pdf-rect"), None)
+    found = PAGE.match(first.value) if first else None
+    return (first.file, first.member or "", int(found.group(1))) if first and found else None
+
+
+def continued(document: Document) -> Document:
+    """The document with the header of a table on the tables that carry it on over the next pages.
+
+    A long table is printed over several pages and its header only on the first, so the grids read
+    from the later pages hold numbers under no name: 66 rows by 15 columns whose systems are in
+    the header a page back. A table is taken as carrying on the one before it when it has no header
+    cell, is the first table of its page, and the last table of the page before (in the same file)
+    has a header and as many columns. It then gets that header's cells above its own rows, each
+    with the address of the place that prints it. Tables from a file's own markup are left alone."""
+    pages = [page_of(t) if t.read_by != "markup" else None for t in document.tables]
+    tables = list(document.tables)
+    changed = False
+    for n, table in enumerate(tables):
+        here = pages[n]
+        if here is None or any(c.header for c in table.cells):
+            continue
+        before = [k for k in range(n) if pages[k] and pages[k][:2] == here[:2] and pages[k][2] <= here[2]]
+        if not before or pages[before[-1]] != (*here[:2], here[2] - 1):
+            continue  # another table of its own page stands before it, or none on the page before
+        first = tables[before[-1]]
+        header = [c for c in first.cells if c.header]
+        if not header or first.cols != table.cols:
+            continue
+        down = max(c.row + c.row_span - 1 for c in header)
+        moved = [c.model_copy(update={"row": c.row + down}) for c in table.cells]
+        tables[n] = table.model_copy(update={"rows": table.rows + down, "cells": [*header, *moved]})
+        changed = True
+    return document.model_copy(update={"tables": tables}) if changed else document
+
+
 FIGURE = re.compile(r"^(.*/figure(?:\[\d+\])?)/(?!.*/figure(?:\[\d+\])?/)")
 
 

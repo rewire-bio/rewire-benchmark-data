@@ -253,14 +253,14 @@ class RecordsStage(Stage):
         unnamed: list[dict[str, Any]] = []
         if isinstance(structured, Structured):
             placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
-            extraction = headings.headed(extraction, structured.document, placed)
-            extraction = headings.told_apart(extraction, structured.document)
-            extraction = arrows.tied(extraction, structured.document)
-            extraction = headings.captioned(extraction, structured.document)
+            extraction = headings.headed(extraction, headings.continued(structured.document), placed)
+            extraction = headings.told_apart(extraction, headings.continued(structured.document))
+            extraction = arrows.tied(extraction, headings.continued(structured.document))
+            extraction = headings.captioned(extraction, headings.continued(structured.document))
             reading = inputs.get("read")
             if isinstance(reading, Reading):
                 # what each table's reading says of its values; the values it calls no result are left out
-                extraction, not_results = readings.applied(extraction, reading, structured.document)
+                extraction, not_results = readings.applied(extraction, reading, headings.continued(structured.document))
             cast = inputs.get("cast")
             if isinstance(cast, Cast):
                 # the paper's systems, listed once: a read subject that names none gives way to a label that does
@@ -306,9 +306,17 @@ class RecordsStage(Stage):
             runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.cap_usd)
             runner.purse = ctx.budget  # its calls draw on the run's budget one by one, not on a share
             read = ctx.settings.get("read_object", lambda sha: None)
-            document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
+            document = (
+                headings.continued(structured.document)
+                if isinstance(structured, Structured) and step.toolset() == "store"
+                else None
+            )
             get = ctx.settings.get("github_get", step.github()) if step.repositories() else None
-            tables = structured.document if isinstance(structured, Structured) and document is None else None
+            tables = (
+                headings.continued(structured.document)
+                if isinstance(structured, Structured) and document is None
+                else None
+            )
             metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document, get, tables)
         doc = extraction.model_dump()
         left_out: list[dict[str, Any]] = not_results

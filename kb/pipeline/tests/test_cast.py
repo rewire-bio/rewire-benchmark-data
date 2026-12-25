@@ -110,7 +110,7 @@ def test_cast_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
         cast.chosen()
     monkeypatch.setenv(cast.ENV, "local:glm-4.7-flash")
     assert stage.settings() == {"caster": "local:glm-4.7-flash"} and stage.version() != plain
-    assert {f.name for f in stage.code_files()} == {"cast.py", "cast.md", "readings.py"}
+    assert {f.name for f in stage.code_files()} == {"cast.py", "cast.md", "readings.py", "headings.py"}
     # the stage that applies the cast carries it in its version
     assert records.RecordsStage().settings()["cast"] == "local:glm-4.7-flash"
     assert records.RecordsStage().version() != writes

@@ -21,7 +21,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy, readings
+from kb.pipeline import headings, legacy, readings
 from kb.pipeline.agent import blocks, harness, step, store_space
 from kb.pipeline.contracts import EvalResult, Extraction, Reading, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
@@ -57,7 +57,13 @@ class ReadStage(Stage):
 
     def code_files(self) -> list[Path]:
         on = (
-            [Path(blocks.__file__), blocks.PROMPT, Path(readings.__file__), legacy.KB / "linking/link_metric.py"]
+            [
+                Path(blocks.__file__),
+                blocks.PROMPT,
+                Path(readings.__file__),
+                Path(headings.__file__),
+                legacy.KB / "linking/link_metric.py",
+            ]
             if chosen()
             else []
         )
@@ -69,7 +75,7 @@ class ReadStage(Stage):
         assert isinstance(extraction, Extraction) and isinstance(structured, Structured)
         if not agent:
             return Reading(work_id=work.work_id)
-        document = structured.document
+        document = headings.continued(structured.document)
         tables = readings.Placed(extraction, document).most(MAX_TABLES)
         if not tables:
             return Reading(work_id=work.work_id, reader=":".join(agent))
@@ -97,8 +103,8 @@ class ReadStage(Stage):
         assert isinstance(output, Reading)
         extraction, structured = inputs["extract"], inputs["structure"]
         assert isinstance(extraction, Extraction) and isinstance(structured, Structured)
-        applied, left_out = readings.applied(extraction, output, structured.document)
-        in_tables = len(readings.Placed(extraction, structured.document).at)
+        applied, left_out = readings.applied(extraction, output, headings.continued(structured.document))
+        in_tables = len(readings.Placed(extraction, headings.continued(structured.document)).at)
         covered = sum(readings.told(r) is not None for r in applied.records) + len(left_out)
         silent = sum(not t.blocks and t.reports_results is None for t in output.tables)
         metrics: dict[str, float | int | None] = {
