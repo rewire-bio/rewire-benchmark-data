@@ -118,6 +118,10 @@ def end_to_end(works: list[Work], stages: list, report: RunReport, store: Store)
     def output(name: str, work: Work):
         stage = by_name[name]
         env = store.read(stage.folder, report.versions[name], work.work_id)
+        if env is None and name not in report.summary:
+            # a stage before the one the run started from was not run: the run used its newest
+            # stored output, whatever code made it, and that is the output to score
+            env = store.newest(stage.folder, work.work_id)
         return stage.output.model_validate(env.payload) if env and env.status == "ok" else None
 
     return e2e.score(works, output)
