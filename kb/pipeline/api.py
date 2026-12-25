@@ -310,6 +310,17 @@ def operations(derived: Derived, archive: Archive, tables: Tables | None = None)
         print the two together: for a system, the datasets and metrics it is reported with."""
         return served(derived.corpus_together, name, kind, limit)
 
+    @operation
+    def same_as(name: str, kind: str = "", limit: int = 20) -> dict[str, Any]:
+        """The other printed names that are the same thing as a name, each with the record that
+        holds both (when one does), a score from 0 to 1, one line of evidence and how many papers
+        print it: a record's other names, a short form or long form papers define, a second
+        spelling, the same name written with a noun after it ("ClinVar database"). kind (dataset,
+        benchmark, task, system or method, metric) keeps records of that kind; any other word is
+        ignored. A name no paper prints gives an empty list. Show the evidence with a pair you
+        join; a score is not a judgement."""
+        return served(derived.same_as, name, kind, limit)
+
     # ------------------------------------------- every paper's tables at once (kb/pipeline/tables.py)
 
     @operation

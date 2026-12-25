@@ -179,10 +179,28 @@ NAME = 40  # a longer heading is a caption
 FILE = re.compile(r"[\w.\-]+\.(?:tsv|csv|xlsx|xls|txt|json)\b")
 
 
+NUMBERED = re.compile(r"\b(supp(?:lementary|l?\.?)?\s+|extended\s+data\s+)?(table|fig(?:ure|\.)?)\s*(s?\d+)", re.I)
+
+
+def numbered(text: str) -> set[tuple[str, str]]:
+    """The tables and figures a text names by number: "Supplementary Table 2" and "Table S2" are
+    ("table", "s2"), "Fig. 3" is ("figure", "3")."""
+    out = set()
+    for extra, kind, number in NUMBERED.findall(text or ""):
+        number = number.lower()
+        own = "s" + number if extra.lower().startswith("supp") and not number.startswith("s") else number
+        out.add(("table" if kind.lower() == "table" else "figure", ("e" if extra.lower().startswith("ext") else "") + own))
+    return out
+
+
 def other_place(cell: dict, locator: str) -> bool:
     """Whether a result was read somewhere else than the gold cell and is not the cell's measurement
     printed twice. The result's locator names a sheet or a data file; the gold cell is in another
-    sheet, another file, or the text. A paper does print one measurement in two places, under the
+    sheet, another file, or the text. Or the locator names a table or figure by its number, and
+    the cell's own sheet, figure or caption names a different one ("Supplementary Table 2" for a
+    cell of the sheet "Figure 3"), and the gold gives the cell no measure at all (no metric
+    concept, and no printed one or "unreported"): a cell with a measure is a repeat whose headings
+    may be worded differently, and is kept. A paper does print one measurement in two places, under the
     same row and column names, and that cell is kept: the locator must hold one of the cell's row
     labels and one of its column headings. An equal number under other names is chance."""
     at = cell.get("locator") or {}
@@ -191,6 +209,13 @@ def other_place(cell: dict, locator: str) -> bool:
     sheet, files = SHEET.search(locator), FILE.findall(locator)
     apart = bool(sheet) and squash(sheet.group(1)) != squash(at.get("sheet") or "")
     apart = apart or (bool(files) and Path(at.get("file") or "").name not in files)
+    there = numbered(locator)
+    here = numbered(" ; ".join(str(x) for x in (at.get("sheet"), at.get("figure_id"), cell.get("caption")) if x))
+    # a repeat in another table or figure often shortens a heading, so there the names are asked
+    # for only where the gold found no measure stated for the cell
+    said = cell.get("semantic") or {}
+    unmeasured = not said.get("metric_concept") and squash(said.get("metric_printed") or "") in ("", "unreported")
+    apart = apart or (unmeasured and bool(there) and bool(here) and not there & here)
     if not apart:
         return False
     said = squash(locator)

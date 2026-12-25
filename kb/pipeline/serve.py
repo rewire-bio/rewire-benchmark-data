@@ -18,6 +18,7 @@ that tree read-only, so an agent or a program asks for derived data instead of o
     corpus_names    the names counted over every paper's mentions, most papers first, with or without a record
     corpus_name     one name: its spellings, long forms, papers, printed sentences, records and near names
     corpus_together the names printed in the same passage, caption or table as a name
+    same_as         the other printed names that are the same thing as a name, each with what says so
 
 The stages are taken from `kb.pipeline.stages.served` (the default list, and the rows a run given
 `--schema` wrote), so a stage added to the pipeline is served without a change here (specification,
@@ -683,6 +684,9 @@ class Derived:
                 place["printed"] = quote
         return found
 
+    def same_as(self, name: str, kind: str = "", limit: int = 20) -> dict[str, Any]:
+        return corpus_db.same_as(self.corpus(), name, kind, min(max(1, limit), MAX_PAGE))
+
     def corpus_together(self, name: str, kind: str = "", limit: int = 25) -> dict[str, Any]:
         found = corpus_db.together(self.corpus(), name, kind, min(max(1, limit), MAX_PAGE))
         if found is None:
@@ -702,7 +706,8 @@ files, roles, licences, links to code), from the bucket index.
 Suggested order: overview for what is stored; papers to find a paper's id; paper for what each stage
 holds for it; values for its extracted values with their links; output for any stage's stored output
 (walk into it with path); search for a name across all papers; corpus_names, corpus_name and
-corpus_together for the names counted over the whole archive. Where the server offers them,
+corpus_together for the names counted over the whole archive, and same_as for the other names
+that are the same thing as a name. Where the server offers them,
 source_tables, source_table, source_cell and source_find read what the paper itself prints."""
 
 
