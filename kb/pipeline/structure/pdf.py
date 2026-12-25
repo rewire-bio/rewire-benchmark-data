@@ -154,7 +154,7 @@ def inside(lines: list[list[Word]], box: Box) -> list[Word]:
 
 def runs(text: str, lines: list[list[Word]]) -> list[Box]:
     """Every place the page prints `text`: words that follow each other along a line, or carry on
-    below the first word on the next line (a wrapped label)."""
+    below what was read so far (a wrapped label, a value with its interval under it)."""
     target, found = squash(text), []
 
     def extend(li: int, wi: int, got: list[Word], sofar: str) -> None:
@@ -164,10 +164,17 @@ def runs(text: str, lines: list[list[Word]]) -> list[Box]:
         if len(got) >= MAX_RUN or len(found) >= MAX_FOUND:
             return
         steps = [(li, wi + 1)] if wi + 1 < len(lines[li]) else []
-        if li + 1 < len(lines):
-            left, right = got[0]["x0"] - 3, max(w["x1"] for w in got) + 3
-            below = next((k for k, w in enumerate(lines[li + 1]) if left <= w["x0"] <= right), None)
-            steps += [(li + 1, below)] if below is not None else []
+        left, right = got[0]["x0"] - 3, max(w["x1"] for w in got) + 3
+        high = got[-1]["bottom"] - got[-1]["top"]
+        for down in (1, 2):
+            if li + down >= len(lines):
+                break
+            # The rest of a cell is under what was read so far: a wrapped label starts under its
+            # first word, a value's interval is centred under the value. The row's own label may
+            # be printed on a line between the two, so the line after next counts when it is close.
+            if down == 2 and lines[li + 2][0]["top"] - got[-1]["bottom"] > high + LINE_SLACK:
+                break
+            steps += [(li + down, k) for k, w in enumerate(lines[li + down]) if w["x0"] <= right and w["x1"] >= left]
         for a, b in steps:
             more = sofar + squash(lines[a][b]["text"])
             if target.startswith(more):

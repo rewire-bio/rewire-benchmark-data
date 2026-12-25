@@ -6,6 +6,7 @@ Give one grid for each panel that prints data values (one for the whole figure i
 
 - `figure`: the figure's label as the caption prints it (for example `Figure 3` or `Supplementary Figure 2`); if the page prints no caption, take it from the file name.
 - `panel`: the panel letter as printed, without brackets, or an empty string.
+- `title`: the title or heading printed over or inside the panel, as printed, which says what the panel shows (a method, a dataset, a condition). Empty if the panel prints none; never take it from the caption.
 - `metric`: the measure the values report, from the axis title, colour-bar title or panel title, as printed. Empty if none is printed.
 - `columns`: the column labels in order, left to right, each written once. For bars or points, the series or groups.
 - `rows`: each row from top to bottom, with its `label` and its `cells`: one entry per column, in the order of `columns`, the number exactly as printed, character for character, with its sign, decimal places and percent sign. Use an empty string where a cell prints no value.

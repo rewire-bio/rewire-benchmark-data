@@ -2,7 +2,9 @@ You are shown one page of a scientific article or its supplement as an image, an
 
 A data value is a number written in the plot itself to state a result: the number in a heatmap or confusion-matrix cell, the label on or above a bar, point or box, a score written next to a line or a model name, a number in a table drawn inside a figure panel. Do not list axis tick labels, colour-bar or legend scales, panel letters, sample sizes in legends, numbers in the caption or in running text, or anything from a table that is not part of a figure. Never estimate a value from the height of a bar or the position of a point: list only numbers that are printed.
 
-For each figure give `figure`, its label as the caption prints it (for example `Figure 3` or `Supplementary Figure 2`); if the page prints no caption, take it from the file name. For each value give:
+For each figure give `figure`, its label as the caption prints it (for example `Figure 3` or `Supplementary Figure 2`); if the page prints no caption, take it from the file name. Also give `panels`: for each panel that prints data values, its `panel` letter as printed, without brackets (an empty string if the figure has no panels), and its `title`: the title or heading printed over or inside that panel, as printed, which says what the panel shows (a method, a dataset, a condition). Leave `title` empty if the panel prints none; never take it from the caption.
+
+For each value give:
 
 - `panel`: the panel letter as printed, without brackets, or an empty string if the figure has no panels.
 - `value`: the number exactly as printed, character for character, with its sign, decimal places and percent sign.

@@ -392,3 +392,24 @@ def test_a_run_of_words_is_followed_only_so_far(monkeypatch):
     assert pdf.runs("a b c d", [line]) == [(0.0, 0.0, 38.0, 8.0)]
     monkeypatch.setattr(pdf, "MAX_RUN", 3)
     assert pdf.runs("a b c d", [line]) == []
+
+
+def test_a_value_with_its_interval_under_it_is_one_cell():
+    def word(text: str, x0: float, x1: float, top: float) -> dict:
+        return {"text": text, "x0": x0, "x1": x1, "top": top, "bottom": top + 7}
+
+    # each value over its interval, which is centred under it; the row's label on a line between
+    lines = [
+        [word("0.9487", 168, 201, 75), word("0.9904", 294, 327, 75)],
+        [word("CpGPT", 60, 97, 81)],
+        [word("(0.8887\u20131.0000)", 144, 224, 88), word("(0.9715\u20131.0000)", 271, 351, 88)],
+    ]
+    assert pdf.runs("0.9487 (0.8887\u20131.0000)", lines) == [(144, 75, 224, 95)]
+    assert pdf.runs("0.9904 (0.9715\u20131.0000)", lines) == [(271, 75, 351, 95)]
+    # a value is not joined to another column's interval, nor to one a row further down
+    assert pdf.runs("0.9487 (0.9715\u20131.0000)", lines) == []
+    far = [lines[0], lines[1], [word("(0.8887\u20131.0000)", 144, 224, 120)]]
+    assert pdf.runs("0.9487 (0.8887\u20131.0000)", far) == []
+    # a wrapped label still carries on under its first word
+    label = [[word("Elastic", 60, 90, 10)], [word("Net", 60, 75, 19)]]
+    assert pdf.runs("Elastic Net", label) == [(60, 10, 90, 26)]
