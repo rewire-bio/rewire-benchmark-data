@@ -80,6 +80,7 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
         return 0
 
     done = curate.curate(papers, schema_file, out, run, archive=fetched)
+    assert "--figures" not in calls[0] and "read from a figure" not in (out / "report.md").read_text()
     assert done == {"database": str(out / "scores.sqlite"), "report": str(out / "report.md"), "papers": 1, "rows": 1,
                     "entities": 1, "collected": 3, "asked": 6, "schema": str(schema_file)}  # fmt: skip
     # only the article files that were fetched are handed on, and a work found twice is listed once
@@ -190,6 +191,34 @@ def test_a_full_listing_in_a_supplement_is_left_out_of_the_database(tmp_path: Pa
     assert "1 supplementary tables gave more than 3 rows each" in text and "- pmc:PMC1: table t2, 5 rows" in text
 
 
+def test_figures_are_read_when_asked_and_the_report_counts_their_rows(tmp_path: Path) -> None:
+    schema_file = tmp_path / "scores.json"
+    schema_file.write_text(json.dumps(SCHEMA))
+    _, sha = schema_mod.load(schema_file)
+    listed = tmp_path / "papers.txt"
+    listed.write_text("PMC1\n")
+    calls: list[list[str]] = []
+
+    def run(args: list[str]) -> int:
+        calls.append(args)
+        drawn = {"value": FieldValue(value="0.9", origin="figure", records=["figure-values:f1"]),
+                 "tool": FieldValue(value="Tool A", given=True)}  # fmt: skip
+        printed = {"value": FieldValue(value="0.8", given=True), "tool": FieldValue(value="Tool B", given=True)}
+        rows = [Row(table="score", source_table=t, region=0, fields=f) for t, f in (("Fig. 2", drawn), ("t1", printed))]
+        payload = Rows(work_id="pmc:PMC1", schema_name="scores", schema_sha256=sha, rows=rows).model_dump(mode="json")
+        env = Envelope(stage="rows", version="v1", work_id="pmc:PMC1", input_sha256="0" * 64, status="ok",
+                       created_at="2026-12-25T00:00:00Z", payload=payload)  # fmt: skip
+        Store(Path(args[args.index("--root") + 1])).write("rows", env)
+        return 0
+
+    out = tmp_path / "out"
+    assert curate.curate(listed, schema_file, out, run, archive=fetched, figures=True)["rows"] == 2
+    assert calls[0][-1] == "--figures"
+    assert "1 rows hold a value read from a figure" in (out / "report.md").read_text()
+    origin = sqlite3.connect(out / "scores.sqlite").execute("select origin from source where field = 'value'")
+    assert sorted(str(o) for (o,) in origin) == ["None", "figure"]
+
+
 def test_nothing_collected_runs_nothing_and_says_so(tmp_path: Path) -> None:
     schema_file = tmp_path / "scores.json"
     schema_file.write_text(json.dumps(SCHEMA))
@@ -220,10 +249,10 @@ def test_papers_are_collected_from_open_sources_without_a_model(tmp_path: Path, 
 def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkeypatch, capsys) -> None:
     asked: list[bool] = []
 
-    def fake(papers, schema, out, run, cap_usd, workers, wanted, supplements, supplement_rows):
+    def fake(papers, schema, out, run, cap_usd, workers, wanted, supplements, supplement_rows, figures):
         out.mkdir()
         (out / "report.md").write_text("the report")
-        asked.append(supplements)
+        asked.append(supplements or figures)
         return {"rows": int(papers.name == "some.txt")}
 
     monkeypatch.setattr(curate, "curate", fake)
@@ -233,6 +262,9 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
     assert "the report" in capsys.readouterr().out and cli.os.environ["PIPELINE_ROWS"] == "fake:reader"
     assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--supplements"]) == 1
     assert asked == [False, True]
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "c"), "--figures"]) == 0
+    assert asked[-1] and cli.os.environ.pop("LLM_PROVIDER") == "subscription"
     monkeypatch.delenv("PIPELINE_ROWS")
 
     made: list[Fake] = []

@@ -283,6 +283,11 @@ def main(argv: list[str] | None = None) -> int:
         default=curate.SUPPLEMENT_ROWS,
         help="a supplementary table that gives more rows than this is left out of the database; 0 keeps all",
     )
+    cur.add_argument(
+        "--figures",
+        action="store_true",
+        help="also read the values each paper's figures print and fit them to the schema (about 90 s a paper)",
+    )
     base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
     base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
@@ -377,9 +382,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "curate":
         os.environ.setdefault("PIPELINE_ROWS", args.model)
+        if args.figures:  # the figure reader takes the same sign-in as the reader of tables
+            os.environ.setdefault("LLM_PROVIDER", "subscription")
         done = curate.curate(
             args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
-            supplements=args.supplements, supplement_rows=args.supplement_rows,
+            supplements=args.supplements, supplement_rows=args.supplement_rows, figures=args.figures,
         )  # fmt: skip
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())
