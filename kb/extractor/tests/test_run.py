@@ -107,6 +107,18 @@ def test_data_files_are_read_and_untyped_files_are_typed_from_their_bytes():
     assert run.typed(files[0], lambda sha: pytest.fail("a typed file is not read")) == files[0]
 
 
+def test_a_pdf_beside_markup_is_read_for_tables_the_markup_holds_as_pictures():
+    files = run.paper_files(work([f("article-xml", sha="x"), f("article-pdf", "application/pdf", "p")]))
+    assert [x["role"] for x in files] == ["article figures", "main article"]
+    pictured = b"<article><table-wrap id='t1'><label>Table 1</label><graphic href='t1.tif'/></table-wrap></article>"
+    cells = b"<table-wrap><table><tr><td>1</td></tr></table><table-wrap-foot><p>n</p></table-wrap-foot></table-wrap>"
+    assert run.pictured_tables(pictured) and not run.pictured_tables(cells) and not run.pictured_tables(b"<p/>")
+    assert [x["role"] for x in run.with_table_pages(files, lambda sha: pictured)] == [
+        "article figures and tables", "main article"]  # fmt: skip
+    assert run.with_table_pages(files, lambda sha: cells) == files
+    assert run.with_table_pages(files[1:], lambda sha: pytest.fail("no PDF is kept")) == files[1:]
+
+
 def test_pending_skips_done_papers_and_papers_without_full_text():
     works = [work([f("article-xml")]), {"work_id": "doi:10.1/b", "kind": "paper", "files": [f("metadata")]},
              {"work_id": "doi:10.1/a", "kind": "paper", "files": [f("article-pdf")]},
