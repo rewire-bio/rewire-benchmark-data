@@ -184,8 +184,8 @@ SOURCE_OF_FORMULA = ("annotation", "annotation-xml")
 
 
 def printed(el: Any) -> Iterator[str]:
-    """The text of an element as printed: every text in it but a formula's source."""
-    if tag(el) in SOURCE_OF_FORMULA:
+    """The text of an element as printed: every text in it but a formula's source and comments."""
+    if not isinstance(el.tag, str) or tag(el) in SOURCE_OF_FORMULA:
         return
     if el.text:
         yield el.text

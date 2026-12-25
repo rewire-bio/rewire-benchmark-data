@@ -333,7 +333,7 @@ def test_a_formula_is_read_as_printed_without_its_source():
     )
     page = (
         '<html><head><meta charset="utf-8"></head><body>'
-        f"<p>The score was 0.52 {math} 0.03 on the test set, well above the baseline.</p>"
+        f"<p>The score was 0.52 {math} 0.03 on the <!-- tooltip description -->test set, well above the baseline.</p>"
         f"<table><tr><th>Model</th><th>AUC</th></tr><tr><td>A</td><td>0.52{math}0.03</td></tr></table>"
         "</body></html>"
     )
