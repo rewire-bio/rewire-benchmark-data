@@ -89,7 +89,7 @@ def test_glinker_links_the_best_scored_entity_another_paper_names(tmp_path, monk
             linked = [
                 types.SimpleNamespace(
                     linked_entity=types.SimpleNamespace(
-                        score=0.9 if e["label"] == "NewNet" else 0.6, entity_id=e["entity_id"]
+                        confidence=0.9 if e["label"] == "NewNet" else 0.6, entity_id=e["entity_id"]
                     )
                 )
                 for e in self.entities
