@@ -493,3 +493,34 @@ def test_article_text_reads_a_formula_given_in_several_forms_once(tmp_path):
     only = '<inline-formula><alternatives><tex-math>x</tex-math><inline-graphic/></alternatives></inline-formula>'
     (tmp_path / "a.xml").write_text(f"<article><body><p>Slopes were {alt} and {tex}{only}.</p></body></article>")
     assert text_results.article_text(tmp_path / "a.xml") == "Slopes were -0.016 and -0.062."
+
+
+def test_a_cell_under_a_heading_for_two_measures_is_two_values():
+    from arms import grid_cells
+
+    def cell(pid, value, head, kind="table", rows=("AssayLLM",)):
+        return {"pred_id": pid, "kind": kind, "value": value, "row_labels": list(rows), "column_labels": ["Screen A", head],
+                "labels": [*rows, "Screen A", head], "metric": head, "address": "r2c3"}  # fmt: skip
+
+    out = grid_cells.joint([
+        cell("g1", "62.1 / 30.4", "nAUC (%) / FH (%)"), cell("g2", "12/40", "Solved"), cell("g3", "0.5/0.7", "2024/2025"),
+        cell("g4", "n.a. / 3", "nAUC / FH"), cell("g5", "1 / 2 / 3", "A / B"), cell("t1", "1 / 2", "A / B", kind="text"),
+        cell("g6", "0.91", "AUROC"),
+    ])  # fmt: skip
+    assert [(p["pred_id"], p["value"], p["metric"]) for p in out[:2]] == [("g1.1", "62.1", "nAUC (%)"), ("g1.2", "30.4", "FH (%)")]
+    assert out[0]["column_labels"] == ["Screen A", "nAUC (%)"] and out[1]["labels"] == ["AssayLLM", "Screen A", "FH (%)"]
+    assert out[0]["address"] == out[1]["address"] == "r2c3"
+    # One name over a fraction, numbers for names, a part that is no number, parts that do not pair,
+    # and a value that is not a table cell are all left as they are.
+    assert [(p["pred_id"], p["value"]) for p in out[2:]] == [
+        ("g2", "12/40"), ("g3", "0.5/0.7"), ("g4", "n.a. / 3"), ("g5", "1 / 2 / 3"), ("t1", "1 / 2"), ("g6", "0.91")]  # fmt: skip
+
+
+def test_a_slash_inside_a_bracket_splits_only_what_the_bracket_holds():
+    from arms import grid_cells
+
+    assert grid_cells.names_of("Net speedup (raw / steady)") == ["Net speedup (raw)", "Net speedup (steady)"]
+    assert grid_cells.names_of("MNLI-(m/mm) 392k") == ["MNLI-(m) 392k", "MNLI-(mm) 392k"]
+    assert grid_cells.names_of("VS Baseline (win/tie / lose)") == ["VS Baseline (win)", "VS Baseline (tie)", "VS Baseline (lose)"]
+    assert grid_cells.names_of("AUC (0/1) / FH (%)") == ["AUC (0/1)", "FH (%)"]
+    assert grid_cells.names_of("AUROC") == ["AUROC"] and grid_cells.names_of("(a/b) and (c/d)") == ["(a/b) and (c/d)"]
