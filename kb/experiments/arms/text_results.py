@@ -50,6 +50,24 @@ def article_files(folder: Path) -> list[Path]:
 DROPPED = ("script", "style", "ref-list", "table-wrap", "table", "annotation", "annotation-xml")
 
 
+# Journal XML gives one formula in several forms side by side (<alternatives>): one is read, the
+# text form before MathML, never the TeX or the picture ("-0.016" would read "-0.016-0.016").
+SEVERAL_FORMS = "alternatives"
+READ_FIRST = ("textual-form", "math")
+NOT_PRINTED = ("tex-math", "inline-graphic", "graphic")
+
+
+def further_forms(el) -> list:
+    """The forms of a formula not to read: all but its text form, else its MathML, else the first
+    that is neither TeX nor a picture."""
+    forms = [c for c in el if isinstance(c.tag, str)]
+    name = lambda c: c.tag.split("}")[-1]  # noqa: E731
+    kept = next((c for want in READ_FIRST for c in forms if name(c) == want), None)
+    if kept is None:
+        kept = next((c for c in forms if name(c) not in NOT_PRINTED), None)
+    return [c for c in forms if c is not kept]
+
+
 def article_text(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
         import pdfplumber
@@ -62,6 +80,10 @@ def article_text(path: Path) -> str:
     for el in tree.iter():
         if isinstance(el.tag, str) and el.tag.split("}")[-1] in DROPPED:
             el.clear(keep_tail=True)
+    for el in list(tree.iter()):
+        if isinstance(el.tag, str) and el.tag.split("}")[-1] == SEVERAL_FORMS:
+            for extra in further_forms(el):
+                extra.clear(keep_tail=False)
     blocks = []
     for el in tree.iter():
         if isinstance(el.tag, str) and el.tag.split("}")[-1] in ("p", "title", "article-title", "h1", "h2", "h3", "li"):

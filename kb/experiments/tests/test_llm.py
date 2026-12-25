@@ -437,3 +437,11 @@ def test_article_text_reads_a_formula_as_printed(tmp_path):
     math = '<math><semantics><mo>±</mo><annotation encoding="application/x-tex">\\pm</annotation></semantics></math>'
     (tmp_path / "a.html").write_text(f'<html><head><meta charset="utf-8"></head><body><p>AUROC was 0.52 {math} 0.03.</p></body></html>')
     assert text_results.article_text(tmp_path / "a.html") == "AUROC was 0.52 ± 0.03."
+
+
+def test_article_text_reads_a_formula_given_in_several_forms_once(tmp_path):
+    alt = '<inline-formula id="IEq20"><alternatives><textual-form><italic>-0.016</italic></textual-form><mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mrow><mml:mo>-</mml:mo><mml:mn>0.016</mml:mn></mml:mrow></mml:math></alternatives></inline-formula>'
+    tex = '<inline-formula><alternatives><tex-math>$-0.062$</tex-math><mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mo>-</mml:mo><mml:mn>0.062</mml:mn></mml:math><inline-graphic/></alternatives></inline-formula>'
+    only = '<inline-formula><alternatives><tex-math>x</tex-math><inline-graphic/></alternatives></inline-formula>'
+    (tmp_path / "a.xml").write_text(f"<article><body><p>Slopes were {alt} and {tex}{only}.</p></body></article>")
+    assert text_results.article_text(tmp_path / "a.xml") == "Slopes were -0.016 and -0.062."

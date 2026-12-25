@@ -63,6 +63,7 @@ def main() -> None:
         path = e["path"]
         if e.get("unpacked_from_zip"):
             path = path.rstrip("/") + "." + office_extension(raw)
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_bytes(raw)
         source = next(f for f in work["files"] if f["sha256"] == e["sha256"])
         files.append({"sha256": e["sha256"], "role": e["role"], "media_type": e["media_type"],
