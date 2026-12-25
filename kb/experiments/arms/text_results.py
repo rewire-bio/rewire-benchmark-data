@@ -99,19 +99,32 @@ PLAIN = r"[-+]?\d+(?:[.,]\d+)*\s?%?"
 TWO = re.compile(rf"^\s*({PLAIN})\s+(?:versus|vs\.?|and)\s+({PLAIN})\s*$", re.I)
 
 
+JOINED = re.compile(r"^(.+?)\s+(?:versus|vs\.?|and)\s+(.+)$", re.I)
+
+
 def one_number(results: list[dict]) -> list[dict]:
     """Each entry with one number as its value, as the prompt asks. A value that carries its unit
     ("18.42 s" with unit "s") loses it, since the unit has a field of its own; a percent sign stays,
-    being part of the printed number. A value that joins two plain numbers ("0.27 versus 0.81",
-    "0.86 and 0.93") becomes two entries of the same sentence. An interval or an error printed with
-    a number ("0.85 ± 0.02", "0.99 (0.97-1.00)") is one value and is left whole."""
+    being part of the printed number, and so does a unit whose removal leaves letters ("1.1X–1.3X").
+    A value that joins two plain numbers ("0.27 versus 0.81", "0.86 and 0.93") becomes two entries
+    of the same sentence; where the system, the metric or the dataset is joined the same way ("low-depth
+    versus high-depth cohort"), the first part goes with the first number and the second with the second.
+    An interval or an error printed with a number ("0.85 ± 0.02", "0.99 (0.97-1.00)") is one value
+    and is left whole."""
     out = []
     for r in results:
         value, unit = (r.get("value") or "").strip(), (r.get("unit") or "").strip()
-        if unit and unit != "%" and value.endswith(unit) and re.search(r"\d\s*$", value[: -len(unit)]):
-            value = value[: -len(unit)].strip()
+        bare = value[: -len(unit)].strip() if unit and unit != "%" and value.endswith(unit) else ""
+        if re.search(r"\d$", bare) and not re.search(r"[^\W\d_]", bare):
+            value = bare
         both = TWO.match(value)
-        out.extend({**r, "value": v.strip()} for v in (both.groups() if both else [value]))
+        if not both:
+            out.append({**r, "value": value})
+            continue
+        parts = {k: JOINED.match(r.get(k) or "") for k in ("system", "metric", "dataset")}
+        for at, number in enumerate(both.groups()):
+            own = {k: m.group(at + 1).strip() for k, m in parts.items() if m}
+            out.append({**r, **own, "value": number.strip()})
     return out
 
 
