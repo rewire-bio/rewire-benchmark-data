@@ -76,13 +76,18 @@ def test_table_grounding_drops_values_the_page_does_not_hold():
     assert pdf_table_pages.grounded(two, apart, cfg) == two[:1]
 
 
-def test_figure_grounding_applies_only_to_figures_drawn_as_text():
-    values = [{"value": v} for v in ("0.1", "0.2", "0.9")]
-    vector = [w("0.1", 0, 0), w("0.2", 20, 0)]
+def test_figure_grounding_applies_only_to_panels_drawn_as_text():
+    values = [{"panel": "a", "value": v} for v in ("0.1", "0.2", "0.3", "0.4", "0.9")]
+    vector = [w(t, 20 * i, 0) for i, t in enumerate(("0.1", "0.2", "0.3", "0.4"))]
     cfg = figure_values.DEFAULTS
-    assert [v["value"] for v in figure_values.grounded(values, vector, cfg)] == ["0.1", "0.2"]
-    assert len(figure_values.grounded(values, [], cfg)) == 3
+    assert [v["value"] for v in figure_values.grounded(values, vector, cfg)] == ["0.1", "0.2", "0.3", "0.4"]
+    assert len(figure_values.grounded(values, [], cfg)) == 5
     assert figure_values.grounded([], vector, cfg) == []
+    # a second panel that is an image keeps every value, though some of its numbers are in the text too
+    image = [{"panel": "b", "value": v} for v in ("0.1", "0.2", "0.71", "0.72", "0.73")]
+    kept = figure_values.grounded([*values, *image], vector, cfg)
+    assert [v["value"] for v in kept if v["panel"] == "b"] == ["0.1", "0.2", "0.71", "0.72", "0.73"]
+    assert [v["value"] for v in kept if v["panel"] == "a"] == ["0.1", "0.2", "0.3", "0.4"]
 
 
 def test_image_tokens_read_the_png_size(tmp_path):
