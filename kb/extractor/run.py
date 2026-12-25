@@ -261,6 +261,11 @@ def repository_files(work: dict, get) -> tuple[list[dict], list[dict], dict[str,
     return entries, read, blobs
 
 
+# A sheet is read up to this many cells, the size at which the structure stage cuts a table too
+# (kb/pipeline/structure/read.py, MAX_TABLE_CELLS): values past it would have no address to cite.
+MAX_SHEET_CELLS = 20_000
+
+
 def extract(work: dict, workdir: Path, session, read_object=sources.release_object, get=None) -> dict | None:
     """Returns the extraction document, or None when a file of the paper is not in the object cache.
     With `get` (a GET by URL returning bytes or None), result files of the paper's own code
@@ -278,7 +283,7 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     folder = workdir / slug(work["work_id"])
     key = work["work_id"].split(":", 1)[1]
     sources.build_folder(folder, {"doi": key, "files": files}, read_object)
-    summary, rows = grid.run(folder, key)
+    summary, rows = grid.run(folder, key, MAX_SHEET_CELLS)
     prepass = folder.parent / (folder.name + ".prepass")
     prepass.mkdir(parents=True, exist_ok=True)
     (prepass / "prepass.json").write_text(json.dumps(summary, ensure_ascii=False))
