@@ -85,23 +85,11 @@
  ],
  "papers_sha256": "c4e74ede9a14b6e50bec151c97c57674464a1ef3aeabe639317adc10df755c06",
  "reserve": [
-  "doi:10.1021/acs.jcim.4c01014",
-  "doi:10.1038/s41467-020-20573-7",
-  "doi:10.1038/s41467-025-64511-x",
-  "doi:10.1038/s41477-021-00932-y",
-  "doi:10.1038/s43856-025-01205-x",
-  "doi:10.1093/bioinformatics/btag147",
-  "doi:10.1101/2025.04.17.648362",
-  "doi:10.1371/journal.pgen.1011420",
   "doi:10.5281/zenodo.19883049",
   "doi:10.5281/zenodo.21775623",
-  "doi:10.64898/2025.12.22.695963",
-  "doi:10.64898/2026.03.10.710786",
-  "doi:10.64898/2026.05.01.722168",
-  "pmc:PMC13105845",
   "pmc:PMC13232518"
  ],
- "reserve_note": "Other works that pass the first two rules and were not picked. Keep them out of tuning so a later test set can draw on them.",
+ "reserve_note": "Not usable as papers: two dataset records and one work with a file missing from the archive.",
  "tuning": [
   "doi:10.1016/j.ccell.2022.10.022",
   "doi:10.1016/j.jmoldx.2026.01.007",
@@ -112,5 +100,29 @@
   "doi:10.3343/alm.2025.0300",
   "doi:10.64898/2026.07.26.26358979"
  ],
- "tuning_note": "Reserve works annotated the same way as the test set and opened cell by cell to tune the pipeline. They can never join a test set."
+ "tuning_note": "Reserve works annotated the same way as the test set and opened cell by cell to tune the pipeline. They can never join a test set.",
+ "clean_test": [
+  "arxiv:2405.17631",
+  "arxiv:2406.01627",
+  "arxiv:2605.10876",
+  "arxiv:2607.17227",
+  "doi:10.1002/humu.24212",
+  "doi:10.1021/acs.jcim.4c01014",
+  "doi:10.1038/s41467-020-20573-7",
+  "doi:10.1038/s41467-025-64511-x",
+  "doi:10.1038/s41477-021-00932-y",
+  "doi:10.1038/s41598-025-99539-y",
+  "doi:10.1038/s43856-025-01205-x",
+  "doi:10.1073/pnas.2314853121",
+  "doi:10.1093/bioinformatics/btag147",
+  "doi:10.1101/2025.04.17.648362",
+  "doi:10.1186/s12859-022-05103-0",
+  "doi:10.1371/journal.pcbi.1014290",
+  "doi:10.1371/journal.pgen.1011420",
+  "doi:10.64898/2025.12.22.695963",
+  "doi:10.64898/2026.03.10.710786",
+  "doi:10.64898/2026.05.01.722168"
+ ],
+ "clean_test_sha256": "f41c3952faf89396bb46c06aeb4213d055265bf9b22f0c891bd2187d4f8659d7",
+ "clean_test_note": "Labelled 25 December 2026 the same way as the 15 picks, after those were opened for tuning. Ten works come from the reserve (pmc:PMC13105845 is the supplement of doi:10.1093/bioinformatics/btag147 and is part of that paper) and ten were picked from the archive for many result tables, outside every earlier set. The gold is not committed. Report totals and a per-paper mean only, and write no fix from it."
 }

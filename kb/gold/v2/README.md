@@ -17,8 +17,8 @@ independent check, and it checks values against the files, not labels or categor
 
 ## Files
 
-- `selection.json`: the rule, the 15 picks, a tuning set of 8 works and a reserve of 15 other works
-  the linker was never tuned on. Work ids are listed in clear, as v1's `selection.json` lists its held-back
+- `selection.json`: the rule, the 15 picks, a tuning set of 8 works, the clean test of 20 works and
+  3 reserve works that cannot be used as papers. Work ids are listed in clear, as v1's `selection.json` lists its held-back
   DOIs: the list is what keeps them out of tuning sets.
 - `manifest.json`: sha256 of the gold set and aggregate counts.
 - `build_paper.py`: source folder and parser pre-pass for one work.
@@ -30,9 +30,20 @@ The gold itself is not committed, and neither is any per-paper count. The rules 
 
 ## Keeping it unseen
 
-Do not read v2 gold, per-paper scores or per-paper traces when changing the pipeline. Use the total
-score only. Keep the works in `selection.json` (picks and reserve) out of any development or tuning
-set.
+The 15 picks were opened for tuning on 25 December 2026, so they no longer count as unseen. The
+unseen set is now the clean test below. Do not read its gold, per-paper scores or per-paper traces
+when changing the pipeline, use its total and per-paper mean only, and keep its works out of any
+development or tuning set.
+
+## Clean test
+
+Twenty works listed under `clean_test` in `selection.json`, annotated with the same harness and
+method. Ten come from the reserve and ten were picked from the archive for many result tables,
+outside the dev, held-back, v2, tuning, random 100 and outside-suite sets. The gold has 16,416
+cells, 12,100 of them primary, and the end-to-end scorer can score 2,525 in 13 of the 20 papers.
+The source audit confirms 12,794 values, cannot check 3,264 figure readings and leaves 358 PDF
+table cells unconfirmed: 299 have the exact box text with labels the geometry test does not place,
+and 59 have a box on other text, with the value found on the stated page.
 
 ## Tuning set
 
