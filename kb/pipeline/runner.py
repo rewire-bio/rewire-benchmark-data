@@ -242,6 +242,9 @@ def run_paper(
                 payload=output.model_dump(),
                 eval=evaluation,
             )
+            # Files beside the envelope first (rule P15), so a stored envelope always has its files.
+            for name, data in getattr(output, "beside", dict)().items():
+                store.write_beside(stage.folder, version, work.work_id, name, data)
             store.write(stage.folder, env)
             done(
                 StageRun(

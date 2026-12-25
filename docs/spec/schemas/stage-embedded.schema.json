@@ -1,0 +1,94 @@
+{
+ "$defs": {
+  "Beside": {
+   "additionalProperties": false,
+   "description": "A file beside an envelope, `<derived file name>.<name>.<format>`, that the payload names (rule P15).",
+   "properties": {
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "format": {
+     "enum": [
+      "npy",
+      "parquet",
+      "sqlite"
+     ],
+     "title": "Format",
+     "type": "string"
+    },
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    },
+    "bytes": {
+     "title": "Bytes",
+     "type": "integer"
+    },
+    "model": {
+     "default": "",
+     "title": "Model",
+     "type": "string"
+    },
+    "revision": {
+     "default": "",
+     "title": "Revision",
+     "type": "string"
+    },
+    "dimension": {
+     "default": 0,
+     "title": "Dimension",
+     "type": "integer"
+    },
+    "number": {
+     "default": "",
+     "title": "Number",
+     "type": "string"
+    },
+    "rows": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Rows",
+     "type": "array"
+    }
+   },
+   "required": [
+    "name",
+    "format",
+    "sha256",
+    "bytes"
+   ],
+   "title": "Beside",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage embed: one vector for each passage of a paper, in a file beside the envelope.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "files": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Beside"
+   },
+   "title": "Files",
+   "type": "array"
+  },
+  "left_out": {
+   "default": 0,
+   "title": "Left Out",
+   "type": "integer"
+  }
+ },
+ "required": [
+  "work_id"
+ ],
+ "title": "Embedded",
+ "type": "object"
+}
