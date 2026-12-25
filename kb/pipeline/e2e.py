@@ -39,8 +39,10 @@ rules and the twins; the default adds the measure rule and the setting aside.
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import os
+import re
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -80,15 +82,15 @@ def store_measure() -> bool:
     return store_grain() or os.environ.get("PIPELINE_SCORE_STORE_MEASURE", "").lower() in ("1", "on", "true")
 
 
-def as_measured(metric: str | None, cell: dict[str, Any], concept: Callable[[str], str | None] | None) -> bool:
+def as_measured(metric: str | None, cell: dict[str, Any], concept: Callable[[str], set[str]] | None) -> bool:
     """Whether the written metric is the measure the gold says the cell prints: the concept the gold
-    gives it, or the vocabulary's concept for the gold's printed name of it. The store's concept
+    gives it, or a concept the vocabulary finds named in the gold's printed name of it (`measures`). The store's concept
     can be a reading of the paper (recall, for what the paper prints as per-class accuracy)."""
     sem = cell.get("semantic") or {}
     if not metric or store_measure():
         return False
     printed = sem.get("metric_printed") or ""
-    return metric == sem.get("metric_concept") or bool(concept and printed.strip() and metric == concept(printed))
+    return metric == sem.get("metric_concept") or bool(concept and printed.strip() and metric in concept(printed))
 
 
 def names_of(record: dict[str, Any]) -> list[str]:
@@ -169,7 +171,7 @@ def trace_paper(
     ready: Callable[[Any, list[dict[str, Any]]], dict[str, Any]],
     paths: dict[str, str],
     truths: Truths,
-    concept: Callable[[str], str | None] | None = None,
+    concept: Callable[[str], set[str]] | None = None,
 ) -> dict[str, Any]:
     """Counts of cells passing each step, cumulatively, for one paper, and under "losses" how many
     scored cells each step lost with examples (truth and what the run wrote) to read the cause from."""
@@ -322,9 +324,28 @@ def store_truths(store: Any, rows: list[dict[str, Any]], paper: str) -> Truths: 
     return legacy.module("link_benchmark").cell_truth(store, rows, paper, support_of(store))
 
 
+def measures(vocab: Any, printed: str) -> set[str]:
+    """The metric concepts a printed name of a measure names. The gold prints the header as the
+    paper has it, so the name comes with a qualifier ("Accuracy at | 50% Pairs", "L2 AUROC"), in a
+    sentence ("Pearson Correlations of ... estimates by method") or misspelt as the sheet has it
+    ("accurracy"): the concept of the whole name, and of every vocabulary label that stands in it
+    as words, with a word one slip away from a label read as that label and a plural as its singular."""
+    labels = [label for label in vocab.metrics if " " not in label and len(label) >= 6]
+    words = []
+    for word in re.findall(r"[^\W_]+|[\W_]+", printed):
+        near = difflib.get_close_matches(word.casefold(), labels, n=1, cutoff=0.9) if len(word) >= 6 else []
+        words.append(near[0] if near and word.casefold() not in vocab.metrics else word)
+    spelt = "".join(words)
+    single = re.sub(r"\b(\w{4,}[^\Ws])s\b", r"\1", spelt)  # "F1 scores", "Pearson correlations"
+    whole = vocab.heading(printed)
+    found = {*vocab.caption_metrics(spelt).values(), *vocab.caption_metrics(single).values()}
+    return {*([whole] if whole else []), *found}
+
+
 @cache
-def printed_measure() -> Callable[[str], str | None]:  # pragma: no cover - loads the vocabulary; tests pass their own
-    return legacy.file("intake/records.py", "kb_intake_records").Vocab().heading
+def printed_measure() -> Callable[[str], set[str]]:  # pragma: no cover - loads the vocabulary; tests pass their own
+    vocab = legacy.file("intake/records.py", "kb_intake_records").Vocab()
+    return lambda printed: measures(vocab, printed)
 
 
 def share(n: int, d: int) -> float | None:
@@ -357,7 +378,7 @@ def score(
     store: Any = None,
     gold_dir: Path = GOLD,
     truths: Callable[[Any, list[dict[str, Any]], str], Truths] = store_truths,
-    concept: Callable[[str], str | None] | None = None,
+    concept: Callable[[str], set[str]] | None = None,
 ) -> dict[str, Any] | None:
     """The end-to-end score over the dev gold papers among `works` that have extract and records outputs.
 

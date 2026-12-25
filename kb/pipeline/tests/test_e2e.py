@@ -326,7 +326,7 @@ def test_the_measure_the_gold_prints_counts_and_a_result_not_compared_by_design_
     batch = RecordBatch(work_id="w", records=records)
     printed = [{**GOLD[0], "semantic": {"metric_printed": "Acc."}}, *GOLD[1:]]
     named = [{**GOLD[0], "semantic": {"metric_concept": "accuracy"}}, *GOLD[1:]]
-    vocabulary = {"Acc.": "accuracy"}.get
+    vocabulary = {"Acc.": {"accuracy"}, "F1": {"f1-score"}}.get
 
     def metric(rows, concept=None):
         counts = e2e.trace_paper(make_work(), EXTRACTION, batch, rows, items(), FakeStore(), ready, {}, truths, concept)
@@ -343,3 +343,13 @@ def test_the_measure_the_gold_prints_counts_and_a_result_not_compared_by_design_
     assert metric(printed, vocabulary) == 0
     before = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
     assert (before["set_aside"], before["cells"], before["metric"], before["ready"]) == (0, 2, 1, 0)
+
+
+def test_the_measures_a_printed_name_holds_are_read_with_the_vocabulary():
+    w = legacy.file("intake/records.py", "kb_intake_records")
+    vocab = w.Vocab()
+    assert e2e.measures(vocab, "accurracy") == {"accuracy"}  # the sheet's own misspelling
+    assert e2e.measures(vocab, "Accuracy at | 50% Pairs") == {"accuracy"}
+    assert "pearson-correlation" in e2e.measures(vocab, "Pearson Correlations of tumor-only vs tumor-normal estimates")
+    assert e2e.measures(vocab, "F1 scores") == {"f1-score"} and e2e.measures(vocab, "L2 AUROC") == {"auroc"}
+    assert e2e.measures(vocab, "unreported") == set() and e2e.measures(vocab, "Epitope Recovery Records (%)") == set()
