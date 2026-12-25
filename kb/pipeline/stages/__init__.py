@@ -11,6 +11,7 @@ from kb.pipeline.stages.link import LinkStage
 from kb.pipeline.stages.mentions import MentionsStage
 from kb.pipeline.stages.read import ReadStage
 from kb.pipeline.stages.records import RecordsStage
+from kb.pipeline.stages.stored_rows import StoredRows
 from kb.pipeline.stages.structure import StructureStage
 
 # Other names people use for where a run starts.
@@ -29,6 +30,12 @@ def default() -> list[Stage]:
         RecordsStage(),
         CompareStage(),
     ]
+
+
+def served() -> list[Stage]:
+    """The stages whose stored outputs are read back: the default list, and the rows a run given
+    `--schema` wrote."""
+    return [*default(), StoredRows()]
 
 
 def resolve(name: str, stages: list[Stage]) -> int:
