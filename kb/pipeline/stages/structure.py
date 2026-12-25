@@ -83,6 +83,8 @@ class StructureStage(Stage):
         read = ctx.settings.get("read_object", release_object)
         has_markup = any(f.role in MARKUP for f in work.files)
         files, unread = [], {}
+        pictured: list[str] = []
+        tables_only: dict[str, set[str]] = {}
         in_place = read_in_place(work)
         for f in sorted(work.files, key=lambda f: (f.role, f.sha256)):
             if f.sha256 in in_place:
@@ -94,8 +96,20 @@ class StructureStage(Stage):
                 )
             elif f.role == "article-pdf" and has_markup:
                 unread[f"{f.sha256[:12]}:{f.role}"] = "the article's markup is read instead"
+                tables_only[f.sha256] = set()
             else:
                 files.append((f.sha256, f.role, f.sha256[:12], data))
+                pictured += readers.pictured_tables(data) if f.role in MARKUP else []
+        # Markup can hold a table as a picture: its numbers are only on the PDF's page. The PDF is
+        # then read for those tables, and for them alone where each is told by its label.
+        names = {pdf.table_name(label) for label in pictured}
+        tables_only = {s: names if all(names) else set() for s in tables_only} if pictured else {}
+        for f in work.files:
+            if f.sha256 in tables_only:
+                unread[f"{f.sha256[:12]}:{f.role}"] = (
+                    f"read only for the {len(pictured)} tables the markup holds as pictures"
+                )
+                files.append((f.sha256, f.role, f.sha256[:12], read(f.sha256)))
         name = chosen_reader()
         reader: Any = None
         if name == RULES:
@@ -103,8 +117,8 @@ class StructureStage(Stage):
         elif name:
             make = ctx.settings.get("table_reader", lambda cap: table_reader.Reader(CACHE, cap, name))
             reader = make(ctx.budget.left)
-            table_reader.warm(reader, files)
-        doc = store.build(work.work_id, files, reader, name)
+            table_reader.warm(reader, [f for f in files if not tables_only.get(f[0])])
+        doc = store.build(work.work_id, files, reader, name, tables_only)
         spent = float(getattr(reader, "spent", 0.0))
         ctx.budget.charge(spent)
         if getattr(reader, "counts", {}).get("over the cap"):

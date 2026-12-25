@@ -260,3 +260,31 @@ def test_a_column_of_values_with_intervals_is_not_a_label_column():
     for text, number in (("39%(36%\u201343%)", True), ("16%b(13%\u201320%)", True), ("0.302(\u00b10.003)", True), ("BF16", False), ("FP8(E4M3)", False),
                          ("(0.88\u20131.00)", False), ("1\u20133", False)):
         assert bool(pdf_rules.NUMERIC.match(text)) is number, text
+
+
+def test_a_pdf_read_for_pictured_tables_gives_those_tables_alone(tmp_path, monkeypatch):
+    import json
+    assert pages.table_name("Extended Data Table 1 | Statistics") == pages.table_name("EXTENDED DATA TABLE 1.") == "extendeddatatable1"
+    assert pages.table_name("Table 2") == "table2" and pages.table_name("Scores by model") == ""
+    (tmp_path / "manifest.json").write_text(json.dumps({"files": [
+        {"path": "a.pdf", "role": pages.FIGURES_AND_TABLES, "tables": ["Table 2"]},
+        {"path": "b.pdf", "role": pages.FIGURES_AND_TABLES}, {"path": "c.pdf", "role": "main article"}]}))  # fmt: skip
+    assert pages.only_tables(tmp_path) == {"a.pdf": {"table2"}} and pages.only_tables(tmp_path / "none") == {}
+
+    def page(*rows):
+        words, found = lines(*rows)
+        return None, words, found
+
+    leaves = [("a.pdf", page(["Table", "1", "Scores"], ["A", "0.11", "0.12"])),
+              ("a.pdf", page(["Table", "2", "Recall"], ["A", "0.21", "0.22"], ["Table", "3", "Speed"], ["A", "0.31", "0.32"])),
+              ("b.pdf", page(["Table", "1", "Scores"], ["A", "0.11", "0.12"]))]  # fmt: skip
+    monkeypatch.setattr(pages, "walk", lambda folder, x, slack, skip: [
+        (tmp_path / rel, rel, n, 3, *p) for n, (rel, p) in enumerate(leaves, 1)])  # fmt: skip
+    monkeypatch.setattr(pages, "page_image", lambda path, number, page, dpi: {"type": "image", "page": number})
+    table = lambda caption, value: {"caption": caption, "columns": [{"group": "", "header": "AUROC"}],  # noqa: E731
+                                    "rows": [{"group": "", "label": "A", "cells": [value]}]}  # fmt: skip
+    session = FakeSession({"tables": [table("Table 2. Recall", "0.21"), table("Table 3. Speed", "0.31"), table("", "0.22")]})
+    preds = pdf_table_pages.extract(tmp_path, tmp_path, {"ground": False}, session, 0)
+    # page 1 of a.pdf holds only a table the markup has with its rows: never sent; b.pdf names no table, so all are read
+    assert [c[0]["page"] for c in session.asked] == [2, 3]
+    assert [(p["file"], p["value"]) for p in preds] == [("a.pdf", "0.21"), ("a.pdf", "0.22"), ("b.pdf", "0.21"), ("b.pdf", "0.31"), ("b.pdf", "0.22")]

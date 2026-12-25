@@ -41,6 +41,7 @@ from kb.pipeline.store import VERSION_FILE
 LISTED = "_tables.jsonl"
 CURRENT = "current"
 CURRENT_FILE = "current.parquet"
+MERGED = "tables"  # the whole-corpus pass that holds one file for each table
 CURRENT_COLUMNS = ("work_id", "stage", "version", "file", "sha256")
 EVERY = ("work_id", "stage", "version", "head")  # on every row: the envelope it came from
 MAX_ROWS = 2000  # the most rows one query returns
@@ -62,12 +63,18 @@ def columns(table: str) -> tuple[str, ...]:
 
 
 def write_parquet(path: Path, names: tuple[str, ...], rows: Rows) -> None:
+    """Every column is text. The rows go through a file of lines, which DuckDB reads many times
+    faster than rows handed over one at a time."""
     db = _duckdb().connect()
-    db.execute(f"create table t({', '.join(f'"{c}" varchar' for c in names)})")
-    if rows:
-        db.executemany(f"insert into t values({', '.join('?' * len(names))})", [[r[c] for c in names] for r in rows])
-    db.execute(f"copy t to '{path}' (format parquet, compression zstd)")
-    db.close()
+    lines = path.with_name(path.name + ".rows")
+    try:
+        lines.write_text("".join(json.dumps({c: r[c] for c in names}) + "\n" for r in rows) or "{}\n")
+        typed = "{" + ", ".join(f"'{c}': 'varchar'" for c in names) + "}"
+        read = f"select * from read_json('{lines}', format='newline_delimited', columns={typed})"
+        db.execute(f"copy ({read}{'' if rows else ' limit 0'}) to '{path}' (format parquet, compression zstd)")
+    finally:
+        db.close()
+        lines.unlink(missing_ok=True)
 
 
 def rows_of(stage: str, envelope: dict[str, Any], head: str) -> dict[str, Rows]:
@@ -195,6 +202,77 @@ def write_current(root: Path, rows: Rows) -> Path:
     return out
 
 
+def named_files(root: Path, at: dict[str, str], db: Any) -> dict[str, list[str]]:
+    """For each table, the per-paper files to read: those of the envelopes `current` names, and of
+    them only a file listed with the hash of that envelope (rule P16)."""
+    out = Path(root) / "derived" / "corpus" / CURRENT / at["version"] / at["input_hash"] / CURRENT_FILE
+    files: dict[str, list[str]] = {}
+    lists: dict[Path, dict[str, list[dict[str, Any]]]] = {}
+    for file, digest in db.execute(f"select file, sha256 from read_parquet('{out}')").fetchall():
+        path = Path(root) / file
+        if path.parent not in lists:
+            lists[path.parent] = listed(path.parent)
+        for line in lists[path.parent].get(path.name, []):
+            if line["table"] and line["envelope_sha256"] == digest and (path.parent / line["file"]).is_file():
+                files.setdefault(line["table"], []).append(str(path.parent / line["file"]))
+    return {table: sorted(paths) for table, paths in sorted(files.items())}
+
+
+def pointer(root: Path, name: str) -> dict[str, str] | None:
+    """What a whole-corpus pass's `current.json` points at, or None when the pass has no output."""
+    file = Path(root) / "derived" / "corpus" / name / "current.json"
+    return json.loads(file.read_text()) if file.is_file() else None
+
+
+def merged_files(root: Path, at: dict[str, str]) -> dict[str, str] | None:
+    """One file for each table, when the pass `tables` was made from exactly what `current` names
+    now and every file it lists is there. Otherwise None, and the per-paper files are read."""
+    made = pointer(root, MERGED)
+    if not made or made["input_hash"] != at["input_hash"]:
+        return None
+    out = Path(root) / "derived" / "corpus" / MERGED / made["version"] / made["input_hash"]
+    manifest = json.loads(read_text(out / "manifest.json") or "{}")
+    files = {name.removesuffix(".parquet"): str(out / name) for name in manifest.get("files", {})}
+    return files if files and all(Path(f).is_file() for f in files.values()) else None
+
+
+def write_merged(root: Path) -> Path:
+    """Write the whole-corpus pass `tables`: for each table one file with the rows of every paper's
+    file that `current` names, sorted, so that a reader far from the files opens one file and not
+    hundreds. Made whole under the hash of what `current` names, and never changed in place (C5)."""
+    at = pointer(root, CURRENT)
+    assert at is not None, "write `current` first"
+    base = Path(root) / "derived" / "corpus" / MERGED
+    out = base / version() / at["input_hash"]
+    if not (out / "manifest.json").is_file():
+        out.mkdir(parents=True, exist_ok=True)
+        db = _duckdb().connect()
+        files: dict[str, dict[str, Any]] = {}
+        for table, paths in named_files(root, at, db).items():
+            file = out / f"{table}.parquet"
+            quoted = ", ".join(f"'{p}'" for p in paths)
+            db.execute(
+                f"copy (select * from read_parquet([{quoted}]) order by all) to '{file}' "
+                "(format parquet, compression zstd)"
+            )
+            rows = db.execute(f"select count(*) from read_parquet('{file}')").fetchone()[0]
+            files[file.name] = {"sha256": sha256(file), "bytes": file.stat().st_size, "rows": rows, "from": len(paths)}
+        db.close()
+        manifest = {
+            "pass": MERGED,
+            "version": version(),
+            "input_hash": at["input_hash"],
+            "inputs": [{"pass": CURRENT, **at}],
+            "files": files,
+            "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")  # last: without it, not finished
+    tmp = base / "current.tmp"
+    tmp.write_text(json.dumps({"version": version(), "input_hash": at["input_hash"]}) + "\n")
+    tmp.replace(base / "current.json")
+    return out
+
+
 def folders(derived: Derived) -> list[tuple[str, Path]]:
     """The version folders of the stages whose payload has tables."""
     return [(stage, folder) for stage, folder in derived._folders() if stage in export.ROWS]
@@ -211,12 +289,14 @@ def build(root: Path, again: bool = False) -> dict[str, Any]:
             counts[table] = counts.get(table, 0) + n
     rows = current_rows(Derived(root, text=False))
     out = write_current(Path(root), rows)
+    merged = write_merged(Path(root))
     return {
         "envelopes_written": written,
         "envelopes_unchanged": left,
         "rows": dict(sorted(counts.items())),
         "current": str(out.relative_to(root)),
         "current_outputs": len(rows),
+        "merged": str(merged.relative_to(root)),
     }
 
 
@@ -242,7 +322,35 @@ def check(root: Path, sample: int = 0) -> dict[str, Any]:
                     wrong.append(f"{file.relative_to(root)}: its rows are not the envelope's")
                 elif not file.is_file() or sha256(file) != said[table]["sha256"]:
                     wrong.append(f"{file.relative_to(root)}: the file is not the one listed")
+    wrong += check_merged(Path(root))
     return {"checked": checked, "wrong": wrong}
+
+
+def check_merged(root: Path) -> list[str]:
+    """The one file of each table holds the rows of the per-paper files, no more and no fewer."""
+    at = pointer(root, CURRENT)
+    merged = merged_files(root, at) if at else None
+    if not at or merged is None:
+        return []
+    wrong = []
+    db = _duckdb().connect()
+    named = named_files(root, at, db)
+    if set(named) != set(merged):
+        wrong.append(f"merged tables {sorted(merged)}, per-paper tables {sorted(named)}")
+    for table in sorted(set(named) & set(merged)):
+        quoted = ", ".join(f"'{p}'" for p in named[table])
+        both = f"read_parquet('{merged[table]}')", f"read_parquet([{quoted}])"
+        try:
+            differ = db.execute(
+                f"select count(*) from ((select * from {both[0]} except all select * from {both[1]}) "
+                f"union all (select * from {both[1]} except all select * from {both[0]}))"
+            ).fetchone()[0]
+        except _duckdb().Error:  # files of another table listed under this name
+            differ = "all"
+        if differ:
+            wrong.append(f"{Path(merged[table]).relative_to(root)}: {differ} rows differ from the papers' files")
+    db.close()
+    return wrong
 
 
 class Tables:
@@ -253,32 +361,24 @@ class Tables:
         self._open: tuple[Any, Any, dict[str, int]] | None = None
 
     def _db(self) -> tuple[Any, dict[str, int]]:
-        """A connection with one view for each table, over the files `current` names, able to read
-        under `derived/` and nothing else. Opened again when a build has moved the pointer."""
-        pointer = self.root / "derived" / "corpus" / CURRENT / "current.json"
-        if not pointer.is_file():
+        """A connection with one view for each table, able to read under `derived/` and nothing else:
+        over the one file of each table when the pass `tables` was made from what `current` names,
+        otherwise over the papers' own files. Opened again when a build has moved a pointer."""
+        at = pointer(self.root, CURRENT)
+        if at is None:
             raise NotServed("no tables are built under this root yet: run `pipeline tables --root <root>`")
-        at = json.loads(pointer.read_text())
-        if self._open is None or self._open[0] != at:
+        merged = merged_files(self.root, at)
+        seen = (at, merged is not None)
+        if self._open is None or self._open[0] != seen:
             db = _duckdb().connect()
-            out = pointer.parent / at["version"] / at["input_hash"] / CURRENT_FILE
-            files: dict[str, list[str]] = {}
-            lists: dict[Path, dict[str, list[dict[str, Any]]]] = {}
-            for file, digest in db.execute(f"select file, sha256 from read_parquet('{out}')").fetchall():
-                path = self.root / file
-                if path.parent not in lists:
-                    lists[path.parent] = listed(path.parent)
-                for line in lists[path.parent].get(path.name, []):
-                    # only a file listed with the hash of the envelope that is current is read (rule P16)
-                    if line["table"] and line["envelope_sha256"] == digest and (path.parent / line["file"]).is_file():
-                        files.setdefault(line["table"], []).append(str(path.parent / line["file"]))
-            for table, paths in sorted(files.items()):
-                quoted = ", ".join(f"'{p}'" for p in sorted(paths))
+            files = {t: [f] for t, f in merged.items()} if merged else named_files(self.root, at, db)
+            for table, paths in files.items():
+                quoted = ", ".join(f"'{p}'" for p in paths)
                 db.execute(f'create view "{table}" as select * from read_parquet([{quoted}])')
             db.execute(f"set allowed_directories=['{self.root / 'derived'}']")
             db.execute("set enable_external_access=false")
             db.execute("set lock_configuration=true")
-            self._open = (at, db, {table: len(paths) for table, paths in sorted(files.items())})
+            self._open = (seen, db, {table: len(paths) for table, paths in files.items()})
         return self._open[1], self._open[2]
 
     def overview(self) -> dict[str, Any]:
