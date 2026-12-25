@@ -574,7 +574,7 @@ derived/<folder>/<version>/<derived file name>.json              the envelope
 derived/<folder>/<version>/<derived file name>.<table>.parquet   its payload as a table
 derived/<folder>/<version>/_tables.jsonl                         one line per table file: file, rows,
                                                                  sha256, row hash, sha256 of its envelope
-derived/corpus/current/...                                       for each work and stage, the version to read
+derived/corpus/current/<version>/<input hash>/current.parquet   for each work and stage, the version to read
 ```
 
 - The envelope stays the stored output of a stage. A table file is a copy of its payload in another shape,
@@ -588,8 +588,12 @@ derived/corpus/current/...                                       for each work a
 - The source store's passages and cells, and the vectors of passages, are tables too, beside the
   outputs of the structure and embedding stages. Vectors stay in the `.npy` file of rule P15, with a
   table that says which passage each row is.
-- A query over papers reads, for each work and stage, the one version that `derived/corpus/current/`
-  names (the newest stored output), never every version a folder holds.
+- `current` is a whole-corpus pass like any other (section 6.3): its inputs are every stage's
+  `_index.jsonl`, its output is one table, `current.parquet`, with a row for each work and stage
+  (`work_id`, `stage`, `version`, the envelope's file and sha256) naming the newest stored output, and
+  `derived/corpus/current/current.json` points at the copy to read, as for every pass. The table builder
+  writes it, after it has written the table files of a run. A query over papers reads the versions it
+  names, never every version a folder holds.
 - Tables over all works (counts of names, groups of names, topics, and one file per table for a reader
   that cannot open hundreds of small files) are whole-corpus outputs under `derived/corpus/`
   (section 6.3), in the same format. The site's one published file (P14) is built from these tables.
