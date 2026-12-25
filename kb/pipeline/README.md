@@ -221,8 +221,13 @@ efficiency, voltage, current density and fill factor as printed and the absorber
 text for six papers. Run with no schema, it wrote 104 rows under a schema the reader proposed (one table
 of device performance with twelve fields).
 
-What it does not do yet: read values printed only in the text or in a figure (a paper with no table
-gives no rows, and the report says so), or fetch a paper that is not open access.
+A paper whose tables give no row is read for the records its running text states (`--text` on
+`pipeline run`, always on here; `kb/pipeline/agent/prose.py`). Such a record is taken only when every
+number of it is printed in the passage it names. Eight open-access papers on the same topic that print
+no table gave no rows without it and 36 with it.
+
+What it does not do yet: read the text of a paper whose tables already gave rows, read a value only
+drawn in a figure, read supplements, or fetch a paper that is not open access.
 
 ## Rows of a schema file (`--schema`)
 
