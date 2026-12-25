@@ -270,9 +270,13 @@ def kind_of(cell: dict[str, Any]) -> str:
     return str(cell.get("kind") or (cell.get("locator") or {}).get("kind") or "")
 
 
+def number(printed: str) -> str | None:
+    return legacy.file("intake/records.py", "kb_intake_records").numeric(printed)[0]
+
+
 def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The traced cells with a measurement the paper prints twice counted once. Cells are one
-    measurement when the gold gives them the same printed value, system, data and metric and each
+    measurement when the gold gives them the same printed number, system, data and metric and each
     is printed in another kind of place (a figure, a table of the article, a sheet, the text). Two
     sheets or two tables that print the same value under the same names are often two measurements
     (the SNV sheet and the indel sheet), so a group with two copies of one kind is left as it is.
@@ -284,8 +288,9 @@ def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
         sem = cell.get("semantic") or {}
         system = legacy_squash(sem.get("system_printed") or "")
         measure = sem.get("metric_concept") or legacy_squash(sem.get("metric_printed") or "")
+        printed = str(cell.get("printed_value", "")).strip()
         key = (
-            str(cell.get("printed_value", "")).strip(),
+            number(printed) or printed,  # "30.6" in the figure is "30.6 [23.2, 38.3]" in the table
             system,
             legacy_squash(sem.get("dataset_printed") or ""),
             measure,

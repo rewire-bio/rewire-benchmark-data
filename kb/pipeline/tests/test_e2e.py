@@ -313,6 +313,10 @@ def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypat
     assert counts([gold[0], {**twin, "kind": "markup_table"}, *GOLD[1:]])["printed_twice"] == 0
     assert counts([gold[0], {**twin, "kind": None, "locator": {"kind": "figure"}}, *GOLD[1:]])["printed_twice"] == 1
     assert counts([GOLD[0], {**twin, "semantic": {}}, *GOLD[1:]])["printed_twice"] == 0
+    # the table's copy can print the spread after the number: one measurement still
+    spread = {**twin, "printed_value": f"{GOLD[0]['printed_value']} [0.1, 0.9]"}
+    assert counts([gold[0], spread, *GOLD[1:]])["printed_twice"] == 1
+    assert counts([gold[0], {**twin, "printed_value": "n/a"}, *GOLD[1:]])["printed_twice"] == 0
     monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
     every = counts(gold)
     assert every["printed_twice"] == 0 and every["cells"] == 3 and every["extracted"] == 2

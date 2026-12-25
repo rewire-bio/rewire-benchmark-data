@@ -68,8 +68,17 @@ def short(*parts: str) -> str:
     return hashlib.sha256("\u0000".join(parts).encode()).hexdigest()[:12]
 
 
+# A count printed with its total ("3/5" tasks solved, "328/833" cases): the count is the value.
+# Two decimals with a slash ("0.71/0.65") are two values, and a first number above the second
+# ("5/3") is a ratio: neither parses.
+OF_A_TOTAL = re.compile(r"^(\d+)\s*/\s*(\d+)$")
+
+
 def numeric(printed: str) -> tuple[str | None, bool]:
     """The decimal string of a printed value, and whether it is printed as a percentage."""
+    part = OF_A_TOTAL.match(printed.strip())
+    if part and int(part.group(1)) <= int(part.group(2)):
+        return str(int(part.group(1))), False
     # a sign set apart from its number ("− 0.002 ± 0.016"), as a typeset table prints it
     m = NUMBER.match(re.sub(r"^([-+\u2212])\s+(?=[\d.])", r"\1", printed.strip()))
     if not m:
