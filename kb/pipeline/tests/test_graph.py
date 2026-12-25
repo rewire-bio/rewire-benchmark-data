@@ -55,8 +55,8 @@ def test_rule_a_statement_keeps_its_id_whatever_the_order_of_the_papers_and_a_jo
     assert made["mapping"] == [{"subject": "tool/ta", "predicate": "same_as", "object": "tool/toola", "confidence": "",
                                 "method": "joining session", "reason": "its short form"}]  # fmt: skip
     first = made["statement"][0]
-    assert (first["work_id"], first["status"], json.loads(first["fields"])) == (
-        "doi:10.1/a", "machine read", {"tool": "Tool A", "value": "0.9"},
+    assert (first["work_id"], json.loads(first["fields"])) == (
+        "doi:10.1/a", {"tool": "Tool A", "value": "0.9"},
     )  # fmt: skip
     lines = [e for e in made["evidence"] if e["statement_id"] == first["statement_id"]]
     assert [(e["field"], e["value"], e["number"], e["entity_id"], e["read_from"], e["selector"]) for e in lines] == [

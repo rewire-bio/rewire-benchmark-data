@@ -31,13 +31,12 @@ from kb.pipeline.schema import Schema
 TABLES: dict[str, tuple[str, ...]] = {
     "work": ("work_id", "title", "kind", "files", "statements"),
     "entity": ("entity_id", "kind", "name", "authority_id", "status", "works", "statements"),
-    "statement": ("statement_id", "schema_table", "work_id", "source_table", "status", "fields"),
+    "statement": ("statement_id", "schema_table", "work_id", "source_table", "fields"),
     "evidence": ("statement_id", "field", "value", "number", "entity_id", "read_from", "file", "member", "kind",
                  "selector", "exact", "quoted_in"),
     "mapping": ("subject", "predicate", "object", "confidence", "method", "reason"),
 }  # fmt: skip
 SAME = "same_as"
-READ = "machine read"
 Tables = dict[str, list[dict[str, Any]]]
 
 
@@ -73,7 +72,7 @@ def build(schema: Schema, papers: list[Rows], works: Iterable[dict[str, Any]] = 
             made += f"#{used[made]}" if used[made] > 1 else ""  # two rows read from the same cells
             fields = {f: v.value for f, v in row.fields.items()}
             out["statement"].append({"statement_id": made, "schema_table": row.table, "work_id": paper.work_id,
-                                     "source_table": row.source_table, "status": READ,
+                                     "source_table": row.source_table,
                                      "fields": json.dumps(fields, ensure_ascii=False, sort_keys=True)})  # fmt: skip
             for field, value in sorted(row.fields.items()):
                 kind = kind_of(schema, row.table, field)
