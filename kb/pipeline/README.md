@@ -203,6 +203,7 @@ uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
 | `--schema` | a schema file: the tables you want and, for each field, a type and a description (next section). Leave it out and one is proposed from the tables the papers print, written to `<out>/schema.json` and filled; edit that file and run again to change what is kept |
 | `--want` | with no `--schema`: what you want from the papers, in a sentence, for the proposal to follow |
 | `--supplements` | also read each paper's supplementary spreadsheets, delimited and text files, zipped or not, up to 25 MB each. Supplementary PDFs are not read. A supplement can list everything that was tested, thousands of rows to a table, so a supplementary table that gives more than 200 rows is left out of the database and named in the report (`--supplement-rows N` changes the limit, 0 keeps every row) |
+| `--figures` | also read the values each paper's figures print (an inset table, numbers written on bars or beside curves) and fit them to the schema. It needs the article's PDF, takes about 90 seconds a paper on the plan sign-in, and reads every figure, most of which hold nothing the schema asks for. A value from a figure has no cell or sentence to point at: its `origin` is `figure` in the `source` table, the row's `source_table` names the figure, and the report counts such rows so they can be checked by eye |
 | `--out` | a folder; everything is kept there and a second run takes up where the first stopped |
 
 | It writes under `--out` | |
