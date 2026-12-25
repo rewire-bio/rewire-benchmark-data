@@ -1,0 +1,56 @@
+{
+ "name": "gwas-associations",
+ "description": "Genetic variant-trait associations reported by genome-wide association studies, with p value and effect size.",
+ "tables": {
+  "associations": {
+   "description": "One row is one association between one genetic variant and one trait (or gene/protein/outcome) in one analysis stage or cohort of a paper. Rows differ by variant, trait, and analysis.",
+   "fields": {
+    "rsid": {
+     "type": "name",
+     "description": "Identifier of the lead variant or SNP: an rsID (e.g. rs613808), chromosome:position (e.g. 2:219088867) or chromosome:position:ref:alt. If the table gives only chromosome and position columns, combine them.",
+     "required": true
+    },
+    "trait": {
+     "type": "name",
+     "description": "Trait, phenotype, outcome, protein or expressed gene the variant is associated with (e.g. Apolipoprotein A-I, age at menarche, olfactory dysfunction, mutation rate). Often stated in the caption or paper text rather than in a column.",
+     "required": true
+    },
+    "gene": {
+     "type": "name",
+     "description": "Nearest or annotated gene of the variant, as printed (e.g. APOA1, LIN28B)."
+    },
+    "chromosome": {
+     "description": "Chromosome of the variant as printed (e.g. 11, X)."
+    },
+    "position": {
+     "description": "Base-pair position of the variant as printed, with genome build if given (e.g. 116710968, GRCh38)."
+    },
+    "effect_allele": {
+     "description": "Allele whose effect is reported, or the alternative/minor allele (e.g. A, T). If ref/alt is printed jointly, write as printed (e.g. C/T)."
+    },
+    "other_allele": {
+     "description": "The other, reference or non-effect allele as printed (e.g. G)."
+    },
+    "effect_size": {
+     "type": "number",
+     "description": "Effect size as printed: beta, log odds, log hazard ratio or odds ratio (e.g. 0.196064, -0.06, 26.9)."
+    },
+    "effect_size_type": {
+     "description": "What the effect size is and its unit, e.g. beta, odds ratio, log hazard ratio, weeks per allele."
+    },
+    "standard_error": {
+     "type": "number",
+     "description": "Standard error of the effect size as printed."
+    },
+    "p_value": {
+     "type": "number",
+     "description": "P value of the association as printed (e.g. 4.02E-15 or 3.72 × 10−7).",
+     "required": true
+    },
+    "analysis_stage": {
+     "description": "Cohort, stage or analysis the row comes from, e.g. discovery, replication, meta-analysis, European, cross-ancestry, eQTL, pQTL, maternal background."
+    }
+   }
+  }
+ }
+}

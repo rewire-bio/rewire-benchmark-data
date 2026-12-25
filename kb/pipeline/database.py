@@ -22,6 +22,7 @@ import json
 import re
 import sqlite3
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -53,8 +54,14 @@ def kind_of(schema: Schema, table: str, field: str) -> str | None:
     return (spec.entity or field) if spec.type == "name" else None
 
 
-def entities(schema: Schema, papers: list[Rows]) -> dict[tuple[str, str], dict[str, Any]]:
-    """{(kind, squashed name): {"id", "name", "printed": Counter, "papers": set}} over every paper."""
+def entities(
+    schema: Schema, papers: list[Rows], same: Iterable[dict[str, Any]] = ()
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """{(kind, squashed name): {"id", "name", "printed": Counter, "papers": set}} over every paper.
+    `same` holds groups of names said to denote one thing, {"kind", "names"}: each group is one
+    entity under its first name."""
+    same = list(same)
+    first = {(g["kind"], squash(n)): (squash(g["names"][0]), g["names"][0]) for g in same for n in g["names"]}
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for paper in papers:
         for row in paper.rows:
@@ -62,14 +69,27 @@ def entities(schema: Schema, papers: list[Rows]) -> dict[tuple[str, str], dict[s
                 kind = kind_of(schema, row.table, field)
                 key = squash(value.value)
                 if kind and key:
+                    key, called = first.get((kind, key), (key, None))
                     entry = found.setdefault((kind, key), {"printed": Counter(), "papers": set()})
+                    entry["called"] = called
                     entry["printed"][value.value] += 1
                     entry["papers"].add(paper.work_id)
     for n, (_, entry) in enumerate(sorted(found.items()), 1):
         entry["id"] = n
         # the most printed spelling; of equals, the first in order
-        entry["name"] = min(entry["printed"], key=lambda name: (-entry["printed"][name], name))
+        entry["name"] = entry.pop("called") or min(entry["printed"], key=lambda name: (-entry["printed"][name], name))
     return found
+
+
+def names(schema: Schema, papers: list[Rows]) -> dict[str, list[dict[str, Any]]]:
+    """{kind: [{"name", "papers", "rows"}]}, the most printed first: what a naming session is shown."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for (kind, _), entry in entities(schema, papers).items():
+        rows = sum(entry["printed"].values())
+        out.setdefault(kind, []).append({"name": entry["name"], "papers": len(entry["papers"]), "rows": rows})
+    for listed in out.values():
+        listed.sort(key=lambda n: (-n["rows"], n["name"]))
+    return out
 
 
 def quoted(name: str) -> str:
@@ -101,12 +121,15 @@ def number_of(printed: str) -> tuple[float | None, float | None]:
     return scaled(value, caret or raised), scaled(spread, spread_caret or spread_raised) if spread else None
 
 
-def write(schema: Schema, papers: list[Rows], out: Path) -> dict[str, int]:
-    """Write the database to `out`, replacing a file already there. Returns what it holds."""
+def write(schema: Schema, papers: list[Rows], out: Path, same: Iterable[dict[str, Any]] = ()) -> dict[str, int]:
+    """Write the database to `out`, replacing a file already there. Returns what it holds. `same`
+    is the groups of names that denote one thing (`entities`)."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)
-    found = entities(schema, papers)
+    same = list(same)
+    found = entities(schema, papers, same)
+    first = {(g["kind"], squash(n)): squash(g["names"][0]) for g in same for n in g["names"]}
     db = sqlite3.connect(out)
     db.execute("create table paper (work_id text primary key)")
     db.execute(
@@ -144,7 +167,7 @@ def write(schema: Schema, papers: list[Rows], out: Path) -> dict[str, int]:
             values: list[Any] = [row_id, paper.work_id, row.source_table]
             values += [row.fields[f].value if f in row.fields else None for f, _ in columns[row.table]]
             values += [
-                found[(kind, squash(row.fields[f].value))]["id"]
+                found[(kind, first.get((kind, squash(row.fields[f].value)), squash(row.fields[f].value)))]["id"]
                 if f in row.fields and squash(row.fields[f].value)
                 else None
                 for f, kind in columns[row.table]
