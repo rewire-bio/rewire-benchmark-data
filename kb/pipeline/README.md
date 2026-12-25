@@ -219,7 +219,8 @@ It joins three steps that exist on their own: the archive agent's open sources f
 `--model <provider>:<model>` (default `subscription:claude-sonnet-5-5`, which runs on the Claude
 sign-in of the machine and spends nothing), or `PIPELINE_ROWS` when set.
 
-The example is ten open-access papers on perovskite solar cells that print device tables, chosen for
+Two worked examples, with their results and what was checked by hand, are in
+[`examples/README.md`](examples/README.md). The example is ten open-access papers on perovskite solar cells that print device tables, chosen for
 that, and one that prints none. Run with the example schema it wrote 93 device rows: 90 from the tables
 of the ten, with efficiency, voltage, current density and fill factor as printed, and 3 read from the
 text of the eleventh. The absorber material, which the schema requires, was found in the text for six
