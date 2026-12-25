@@ -7,8 +7,9 @@ One call per table shows the header rows and the first data rows. Cells in colum
 
 A paper can print one table many times over, cut into a file for each thing measured (856 files of
 one supplement, a table per protein). Tables with the same header rows over the same columns are
-one shape; once a shape repeats `same_shape` times, the first table of it is asked and its answer
-stands for the rest.
+one shape. Once a shape repeats `same_shape` times, its first `agreeing` tables are asked, and if
+they are answered alike that answer stands for the rest. Where they are not (sheets with one header
+row whose measure is said by each sheet's name), every table of the shape is asked.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ MODELS = ["claude-opus-5-5"]
 PROMPT = "prompts/column_roles.md"
 PARTS = (grid_cells,)
 HERE = Path(__file__).resolve().parents[1]
-DEFAULTS = {"sample_rows": 8, "max_cell_chars": 60, "same_shape": 12}
+DEFAULTS = {"sample_rows": 8, "max_cell_chars": 60, "same_shape": 12, "agreeing": 3}
 ROLES = ["result", "setting", "count", "identifier", "other"]
 
 SCHEMA = {
@@ -101,6 +102,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     shapes = {key: shape(cells, cfg) for key, cells in tables}
     often = {s for s, n in Counter(shapes.values()).items() if s and n >= cfg["same_shape"]}
     stands: dict[tuple, list[dict]] = {}
+    said: dict[tuple, list[list[dict]]] = defaultdict(list)
     for key, cells in tables:
         text, data_cols = render(cells, cfg)
         if not data_cols:
@@ -118,8 +120,11 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"), max_tokens=16000)
         given = [col for col in (answer["data"] or {}).get("columns", []) if col["column"] in data_cols]
         roles.update({(key, col["column"]): col for col in given})
-        if shapes[key] in often and given:
-            stands[shapes[key]] = given
+        if shapes[key] in often:
+            said[shapes[key]].append(given)
+            first = said[shapes[key]][: cfg["agreeing"]]
+            if given and len(first) == cfg["agreeing"] and all(a == given for a in first):
+                stands[shapes[key]] = given
     preds = []
     for p in grid_cells.extract(folder, prepass_dir, config):
         col = re.fullmatch(r"([A-Z]+)\d+|r\d+c(\d+)", p["address"])
