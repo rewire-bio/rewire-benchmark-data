@@ -51,11 +51,16 @@ WRITER = "kb/intake/records.py"
 UNREAD_COMPARISON = ("dataset_version", "split", "population", "inputs", "adaptation", "metric_implementation",
                      "aggregation", "budget")
 _NUM = r"[-+\u2212]?(?:\d{1,3}(?:[,\u2009\u202f ]\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+\u2212]?\d+|\s*[x\u00d7]\s*10\^?[-+\u2212]?\d+)?|[-+\u2212]?\.\d+"
-# A whole printed value: one number, an optional percent sign, then optionally a spread in
-# brackets or after a plus-minus sign, and trailing footnote marks. Ranges, ratios, comparators
+# A whole printed value: one number, an optional percent sign, then optionally a spread or the
+# counts behind it in brackets, or a spread after a plus-minus sign, and trailing footnote marks. Ranges, ratios, comparators
 # and anything else do not parse.
 _SPREAD = rf"(?:{_NUM})\s*%?(?:\s*(?:-|\u2013|\u2014|,|;|to)\s*(?:{_NUM})\s*%?)?"
-NUMBER = re.compile(rf"^({_NUM})\s*(%)?(?:\s*(?:\(\s*{_SPREAD}\s*\)|\[\s*{_SPREAD}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
+# What a bracket after the value may hold: a spread, or the counts the value was worked out from
+# ("12.5% (1/8)"), either one after a short name of what it is ("95% CI, 0.97–1.00", "SD 0.02", "n = 8").
+# A comparator or a unit in the bracket ("p < 0.05", "2 mm") still does not parse.
+_NAMED = r"(?:(?:\d+(?:\.\d+)?\s*%\s*)?[A-Za-z][A-Za-z .]{0,30}?[,:=]?\s*)?"
+_PART = rf"{_NAMED}(?:\d+\s*/\s*\d+|{_SPREAD})"
+NUMBER = re.compile(rf"^({_NUM})\s*(%)?(?:\s*(?:\(\s*{_PART}\s*\)|\[\s*{_PART}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
 
 
 def short(*parts: str) -> str:
