@@ -522,6 +522,10 @@ Model Context Protocol (`kb/pipeline/serve.py`), read-only. An agent or a progra
 data asks this server; it does not open files under `derived/`. Extracted data may be served to
 anyone (Tim, 24 December 2026). The text of archived files stays private (rule L3).
 
+The rows a run given `--schema` wrote (stage `rows`) are served with the rest: the `rows` tool lists each
+schema's tables and returns a table's rows across papers, and `pipeline export` writes them to its `row`
+table, one stored output for each schema a paper was filled against.
+
 Three of its tools read all papers at once, from the stored mentions (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the names counted over every paper, with or without a record; `corpus_name` gives
 one name's spellings, long forms, papers, records and the names and records spelled nearly the same;

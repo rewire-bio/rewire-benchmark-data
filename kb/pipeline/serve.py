@@ -14,12 +14,14 @@ that tree read-only, so an agent or a program asks for derived data instead of o
     source_cell     one cell with its caption, headings, row labels and address
     source_find     passages of a paper's prose that hold some words, each with its address
     search          a name across every paper: who prints it, as what, and in which stage's output
+    rows            the rows a schema file's tables were filled with, across papers (kb/pipeline/schema.py)
     corpus_names    the names counted over every paper's mentions, most papers first, with or without a record
     corpus_name     one name: its spellings, long forms, papers, printed sentences, records and near names
     corpus_together the names printed in the same passage, caption or table as a name
 
-The stages are taken from `kb.pipeline.stages.default`, so a stage added to the pipeline is served
-without a change here (specification, rule P12). `Derived` holds the logic and returns plain data;
+The stages are taken from `kb.pipeline.stages.served` (the default list, and the rows a run given
+`--schema` wrote), so a stage added to the pipeline is served without a change here (specification,
+rule P12). `Derived` holds the logic and returns plain data;
 `build_server` wraps it as MCP tools.
 
 Extracted data may be public (Tim, 24 December 2026), so the server may listen on any host. The
@@ -44,8 +46,8 @@ from kb.pipeline import corpus_db
 from kb.pipeline.contracts import Envelope, Mentions
 from kb.pipeline.mentions import Names
 from kb.pipeline.stage import Stage
-from kb.pipeline.stages import default
 from kb.pipeline.stages import mentions as mentions_stage
+from kb.pipeline.stages import served as served_stages
 from kb.pipeline.store import INDEX_FILE, VERSION_FILE, Store
 from kb.pipeline.structure import store as source_store
 from kb.pipeline.structure.model import Document
@@ -145,7 +147,16 @@ def _records(payload: dict) -> Iterator[tuple[str, str]]:
 
 # The names each stage's output prints, as (kind, text). A stage that is not here adds none to
 # `search`; its output is still served whole by `output`.
+def _rows(payload: dict) -> Iterator[tuple[str, str]]:
+    for row in payload.get("rows", []):
+        for field, value in row.get("fields", {}).items():
+            text = value.get("value", "")
+            if any(ch.isalpha() for ch in text) and not text[:1].isdigit():
+                yield f"{row.get('table', 'row')}.{field}", text
+
+
 NAMES: dict[str, Callable[[dict], Iterable[tuple[str, str]]]] = {
+    "rows": _rows,
     "mentions": _mentions,
     "extract": _extract,
     "cast": _cast,
@@ -189,7 +200,7 @@ class Derived:
         self.record_names = record_names
         self._corpus: tuple[Any, sqlite3.Connection] | None = None
         self.root, self.store, self.text = Path(root), Store(Path(root)), text
-        found = stages if stages is not None else default()
+        found = stages if stages is not None else served_stages()
         self.stages = {s.name: s for s in found if text or s.name != SOURCE}
         self.lock = threading.RLock()
         self._listed: tuple[Any, dict[str, dict[str, list[dict]]]] | None = None
@@ -287,6 +298,19 @@ class Derived:
                     self._envelopes.popitem(last=False)
             self._envelopes.move_to_end(path)
             return self._envelopes[path]
+
+    def outputs(self, work_id: str, stage: str) -> list[Envelope]:
+        """The stored outputs of a stage that stand for a paper now. One for every stage but `rows`,
+        whose versions differ by schema: there, the newest that ended ok of each schema."""
+        if stage != "rows":
+            env = self.envelope(work_id, stage)
+            return [env] if env else []
+        kept: dict[str, Envelope] = {}
+        for stored in self.listing().get(stage, {}).get(work_id, []):
+            env = self.envelope(work_id, stage, stored["version"]) if stored["status"] == "ok" else None
+            if env is not None:
+                kept.setdefault(env.payload.get("schema_name", ""), env)
+        return list(kept.values())
 
     def needed(self, work_id: str, stage: str, version: str = "") -> Envelope:
         env = self.envelope(work_id, stage, version)
@@ -433,6 +457,46 @@ class Derived:
             "written": batch is not None,
         }
 
+    def rows(
+        self, schema: str = "", table: str = "", work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0
+    ) -> dict[str, Any]:
+        """The rows of a schema's tables across papers: each paper's newest stored rows of each
+        schema. With no table, what there is: each schema, its tables and how many rows and papers."""
+        listing = self.listing().get("rows", {})
+        works = [self.work_id(work_id)] if work_id else sorted(listing)
+        found: list[dict[str, Any]] = []
+        for work in works:
+            for env in self.outputs(work, "rows"):
+                name = env.payload.get("schema_name", "")
+                for n, row in enumerate(env.payload.get("rows", [])):
+                    fields = row.get("fields", {})
+                    found.append({
+                        "work_id": work,
+                        "schema": name,
+                        "table": row.get("table", ""),
+                        "row": n,
+                        "version": env.version,
+                        "source_table": row.get("source_table", ""),
+                        "fields": {f: v.get("value", "") for f, v in fields.items()},
+                        "not_from_a_cell": {f: v["origin"] for f, v in fields.items() if v.get("origin")},
+                    })  # fmt: skip
+        found = [r for r in found if not schema or r["schema"] == schema]
+        if not table:
+            by: dict[str, dict[str, Any]] = {}
+            for row in found:
+                entry = by.setdefault(row["schema"], {"schema": row["schema"], "tables": {}, "papers": set()})
+                entry["tables"][row["table"]] = entry["tables"].get(row["table"], 0) + 1
+                entry["papers"].add(row["work_id"])
+            return {"schemas": [{**e, "papers": len(e["papers"])} for _, e in sorted(by.items())]}
+        words = text.lower().split()
+        kept = [
+            r
+            for r in found
+            if r["table"] == table and all(any(w in str(v).lower() for v in r["fields"].values()) for w in words)
+        ]
+        shown, paging = page_of(kept, min(max(1, limit), MAX_PAGE), max(0, offset))
+        return {"rows": shown, **paging}
+
     # --------------------------------------------------------------------------------- source store
 
     def index(self, work_id: str) -> source_store.Index:
@@ -504,8 +568,12 @@ class Derived:
             db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work unindexed)")
             for stage, read in NAMES.items():
                 for work_id in sorted(self.listing().get(stage, {})):
-                    env = self.envelope(work_id, stage)
-                    seen = {(kind, " ".join(text.split())) for kind, text in read(env.payload) if text.strip()}
+                    seen = {
+                        (kind, " ".join(text.split()))
+                        for env in self.outputs(work_id, stage)
+                        for kind, text in read(env.payload)
+                        if text.strip()
+                    }
                     db.executemany(
                         "insert into name values(?,?,?,?)", [(t, k, stage, work_id) for k, t in sorted(seen)]
                     )
@@ -680,6 +748,17 @@ def build_server(derived: Derived) -> Any:
         which. All words must match. stage keeps one stage's names. The first call reads every
         paper's outputs and can take a while on a large root."""
         return served(derived.search, text, stage, limit, offset)
+
+    @server.tool(annotations=read_only)
+    def rows(
+        schema: str = "", table: str = "", work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0
+    ) -> dict[str, Any]:
+        """The rows that a schema file's tables were filled with from papers (a run given --schema).
+        With no table: each schema, its tables and how many rows and papers each has. With a table:
+        its rows across papers, each field as printed; text keeps rows where every word is in some
+        field; work_id keeps one paper. not_from_a_cell names the fields read from a figure or text.
+        The address of each value is in the stored output: output(work_id, "rows")."""
+        return served(derived.rows, schema, table, work_id, text, limit, offset)
 
     @server.tool(annotations=read_only)
     def corpus_names(
