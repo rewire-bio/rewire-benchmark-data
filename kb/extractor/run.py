@@ -197,20 +197,35 @@ def typed(file: dict, read_object) -> dict:
 TABLE_WRAP = re.compile(rb"<table-wrap[\s>].*?</table-wrap>", re.S)
 
 
-def pictured_tables(raw: bytes) -> bool:
-    """Whether an article's markup holds a table as a picture: a table-wrap with no row in it. The
-    table's numbers are then nowhere in the markup, only on the PDF's page."""
-    return any(b"<tr" not in wrap for wrap in TABLE_WRAP.findall(raw))
+LABEL = re.compile(rb"<label[^>]*>(.*?)</label>", re.S)
+
+
+def pictured_tables(raw: bytes) -> list[str]:
+    """The labels ("Table 2") of the tables an article's markup holds as pictures: a table-wrap with
+    no row in it. Such a table's numbers are nowhere in the markup, only on the PDF's page. A
+    pictured table with no label is listed as ""."""
+    found = []
+    for wrap in TABLE_WRAP.findall(raw):
+        if b"<tr" not in wrap:
+            label = LABEL.search(wrap)
+            name = re.sub(r"\s+", " ", re.sub(rb"<[^>]+>", b"", label.group(1)).decode("utf-8", "replace")).strip() if label else ""
+            found.append(f"Table {name}" if re.fullmatch(r"S?\d+\.?", name) else name)  # a table's label can be its number alone
+    return found
 
 
 def with_table_pages(files: list[dict], read_object) -> list[dict]:
-    """The PDF kept beside markup for its figures is also read for its tables where the markup
-    holds a table as a picture."""
+    """The PDF kept beside markup for its figures is also read for the tables the markup holds as
+    pictures, and for those alone: the tables the markup holds with their rows are read there, and
+    read again from the PDF they would be written twice. `tables` names them by label; where one
+    cannot be told by its label, every table of the PDF is read."""
     kept = [f for f in files if f.get("role") == pipeline.pages.FIGURES_ONLY]
     markup = [f for f in files if f.get("role") == "main article" and f["path"].endswith(".xml")]
-    if not kept or not any(pictured_tables(read_object(f["sha256"])) for f in markup):
+    pictured = [label for f in markup for label in pictured_tables(read_object(f["sha256"]))] if kept else []
+    if not pictured:
         return files
-    return [{**f, "role": pipeline.pages.FIGURES_AND_TABLES} if f in kept else f for f in files]
+    told = all(pipeline.pages.table_name(label) for label in pictured)
+    read = {"role": pipeline.pages.FIGURES_AND_TABLES, **({"tables": sorted(set(pictured))} if told else {})}
+    return [{**f, **read} if f in kept else f for f in files]
 
 
 def own_repositories(work: dict) -> list[tuple[str, str | None]]:
