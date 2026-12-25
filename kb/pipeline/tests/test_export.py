@@ -280,7 +280,8 @@ def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # 
     assert len(rows(out, "select version from output where stage = 'rows'")) == 2
     (row,) = rows(
         out,
-        """select "schema", "table", fields, addresses, not_from_a_cell, given_as_text from row where "schema" = 'scores'""",
+        """select "schema", "table", fields, addresses, not_from_a_cell, given_as_text from row
+        where "schema" = 'scores'""",
     )
     assert (row["schema"], row["table"]) == ("scores", "score")
     assert json.loads(row["fields"]) == {"data": "Set F", "tool": "Tool Q", "value": "0.91"}
