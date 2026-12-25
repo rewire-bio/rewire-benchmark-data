@@ -25,7 +25,8 @@ that loses most cells is the one to fix. The other cells are reported beside it 
 store", and "undirected" for cells the store holds with no metric direction), with how many of
 all cells were extracted and recorded. The target is 0.90.
 
-A measurement a paper prints twice, in a figure and in a table, is two gold cells and one result:
+A measurement a paper prints twice, in a figure and in a table or the text, is two gold cells and
+one result:
 `twins` counts it once, by the copy that got furthest. `PIPELINE_SCORE_STORE_GRAIN=1` scores as
 before both rules (store system only, every copy counted), to put old and new side by side.
 """
@@ -231,11 +232,17 @@ def trace_paper(
     return counts
 
 
+def kind_of(cell: dict[str, Any]) -> str:
+    return str(cell.get("kind") or (cell.get("locator") or {}).get("kind") or "")
+
+
 def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The traced cells with a measurement the paper prints twice counted once. Cells are one
     measurement when the gold gives them the same printed value, system, data and metric and each
-    sits in another figure or table; two such cells in one table are two measurements, and so the
-    group is left as it is. Of the copies the one kept is a scored one, then the one that got furthest."""
+    is printed in another kind of place (a figure, a table of the article, a sheet, the text). Two
+    sheets or two tables that print the same value under the same names are often two measurements
+    (the SNV sheet and the indel sheet), so a group with two copies of one kind is left as it is.
+    Of the copies the one kept is a scored one, then the one that got furthest."""
     legacy_squash = legacy.module("link_benchmark").squash
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for entry in traced:
@@ -252,7 +259,7 @@ def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
         groups.setdefault(key if system and key[0] else (id(entry),), []).append(entry)
     dropped: set[int] = set()
     for group in groups.values():
-        if len(group) > 1 and len({e["cell"].get("item_id") or e["cell"].get("item") for e in group}) == len(group):
+        if len(group) > 1 and len({kind_of(e["cell"]) for e in group}) == len(group):
             best = max(group, key=lambda e: (e["scored"], e["passed"], e["reached"]))
             dropped.update(id(e) for e in group if e is not best)
     return [e for e in traced if id(e) not in dropped]

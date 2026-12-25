@@ -298,7 +298,7 @@ def test_the_system_the_gold_prints_counts_where_the_store_names_the_cell_otherw
 
 def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypatch):
     said = {"system_printed": "BERT", "dataset_printed": "test", "metric_concept": "auc"}
-    twin = {**GOLD[0], "cell_id": "a2", "item": "f1", "semantic": said}
+    twin = {**GOLD[0], "cell_id": "a2", "item": "f1", "kind": "figure", "semantic": said}
     gold = [{**GOLD[0], "semantic": said}, twin, *GOLD[1:]]
     truths = {**TRUTHS, "a2": TRUTHS["a"]}
 
@@ -308,8 +308,9 @@ def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypat
     once = counts(gold)
     assert once["printed_twice"] == 1 and once["cells"] == 2 and once["all_cells"] == 3
     assert once["extracted"] == 2 and once["ready"] == 1  # the copy that got furthest is the one kept
-    # two such cells of one table are two measurements, and a cell with no system printed is no twin
-    assert counts([gold[0], {**twin, "item": "t1"}, *GOLD[1:]])["printed_twice"] == 0
+    # two tables that print it are two measurements, and a cell with no system printed is no twin
+    assert counts([gold[0], {**twin, "kind": "markup_table"}, *GOLD[1:]])["printed_twice"] == 0
+    assert counts([gold[0], {**twin, "kind": None, "locator": {"kind": "figure"}}, *GOLD[1:]])["printed_twice"] == 1
     assert counts([GOLD[0], {**twin, "semantic": {}}, *GOLD[1:]])["printed_twice"] == 0
     monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
     every = counts(gold)
