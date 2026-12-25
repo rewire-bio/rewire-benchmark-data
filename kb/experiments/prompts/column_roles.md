@@ -2,9 +2,9 @@ You are shown one table from a scientific article or its supplement: its header 
 
 Give every column one role:
 
-- `result`: a measured or computed outcome of the work or of a method it evaluates. Performance scores, errors, rates, correlations, ranks, averages over results, and differences or changes between results.
+- `result`: a measured or computed outcome of the work or of a method it evaluates. Performance scores, errors, rates, correlations, ranks, averages over results, and differences or changes between results. A count is a result when it counts what a method did: true and false positives and negatives, detections, calls, hits, tasks solved, cases right or wrong.
 - `setting`: something chosen before the experiment ran. Hyperparameters, thresholds, model sizes, configuration values.
-- `count`: a description of the data or the sample. Numbers of samples, variants, sequences or genes, lengths, class sizes.
+- `count`: a description of the data or the sample. Numbers of samples, variants, sequences or genes, lengths, class sizes. It would be the same whichever method was run.
 - `identifier`: names, ids, labels, coordinates, dates, file paths, citations.
 - `other`: p-values, test statistics, free text, and anything that fits none of the above.
 
