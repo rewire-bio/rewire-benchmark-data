@@ -1994,3 +1994,11 @@ def test_a_figure_that_names_no_system_reports_the_papers_one_own_system():
     read = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) if d.pred_id == "a" else d
                                                  for d in read.decisions]})  # fmt: skip
     assert records.alone(held, read, cast)[0] == held
+    # ... unless that name is a label the cast's own session refused as a system ("Training": a cohort)
+    knowing = cast.model_copy(update={"not_systems": {"x": "a cohort, not a system"}})
+    given, _ = records.alone(held, read, knowing)
+    assert {r.pred_id: r.system for r in given.records}["a"] == "OurNet"
+    # and a value left with only such a name starts no system of that name
+    lone = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) for d in read.decisions]})
+    assert [f["pred_id"] for f in records.unlisted(held, lone, knowing)[1]] == ["a", "b", "d", "e"]
+    assert records.unlisted(held, lone, cast)[1] == []

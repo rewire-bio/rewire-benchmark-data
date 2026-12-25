@@ -178,11 +178,12 @@ def alone(extraction: Extraction, links: BaseModel | None, cast: Cast) -> tuple[
     lead = own[0].name
     names = casting.Names(cast.members)
     decided = {d.pred_id: d for d in links.decisions}
+    refused = refused_by(cast)
 
     def nameless(record: Any) -> bool:
         d = decided.get(record.pred_id)
         outside = ((record.model_extra or {}).get("cast") or {}).get("outside")
-        return bool(outside and d is not None and not d.system and not (d.named or "").strip())
+        return bool(outside and d is not None and not d.system and not named_in(d, refused))
 
     places: dict[tuple[str, str], bool] = {}
     for record in extraction.records:
@@ -214,7 +215,23 @@ def alone(extraction: Extraction, links: BaseModel | None, cast: Cast) -> tuple[
     return extraction.model_copy(update={"records": records}), links.model_copy(update={"decisions": decisions})
 
 
-def unlisted(extraction: Extraction, links: BaseModel | None) -> tuple[Extraction, list[dict[str, Any]]]:
+def refused_by(cast: Cast | None) -> frozenset[str]:
+    """The labels the cast's sessions took off the list of systems, each with a reason ("Training":
+    a cohort, not a system), as compared with a name."""
+    return frozenset(casting.squash(label) for label in (cast.not_systems if cast else {}))
+
+
+def named_in(decision: Any, refused: frozenset[str]) -> bool:
+    """Whether the link stage read a name for a value in the paper. A name that is a label the cast
+    refused is no name: one question about one label read it as a system, and the session that
+    listed the paper's systems, with the whole paper open, said what it is instead."""
+    name = (decision.named or "").strip()
+    return bool(name) and casting.squash(name) not in refused
+
+
+def unlisted(
+    extraction: Extraction, links: BaseModel | None, cast: Cast | None = None
+) -> tuple[Extraction, list[dict[str, Any]]]:
     """The extraction without the values that would start a new system on a label nobody took for one.
 
     A value the cast marks `outside` has no label that names a system the paper evaluates. Where the
@@ -224,7 +241,8 @@ def unlisted(extraction: Extraction, links: BaseModel | None) -> tuple[Extractio
     cast says: the list misses systems, and a link or a name is evidence of its own."""
     if not isinstance(links, Links):
         return extraction, []
-    found = {d.pred_id: bool(d.system or (d.named or "").strip()) for d in links.decisions}
+    refused = refused_by(cast)
+    found = {d.pred_id: bool(d.system or named_in(d, refused)) for d in links.decisions}
     out = [
         r
         for r in extraction.records
@@ -325,7 +343,7 @@ class RecordsStage(Stage):
                 extraction = casting.applied(extraction, cast)
                 extraction, alone_links = alone(extraction, inputs.get("link"), cast)
                 inputs = {**inputs, **({"link": alone_links} if alone_links is not None else {})}
-                extraction, unnamed = unlisted(extraction, inputs.get("link"))
+                extraction, unnamed = unlisted(extraction, inputs.get("link"), cast)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         named = None
