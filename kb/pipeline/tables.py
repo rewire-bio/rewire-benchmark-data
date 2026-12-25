@@ -62,12 +62,18 @@ def columns(table: str) -> tuple[str, ...]:
 
 
 def write_parquet(path: Path, names: tuple[str, ...], rows: Rows) -> None:
+    """Every column is text. The rows go through a file of lines, which DuckDB reads many times
+    faster than rows handed over one at a time."""
     db = _duckdb().connect()
-    db.execute(f"create table t({', '.join(f'"{c}" varchar' for c in names)})")
-    if rows:
-        db.executemany(f"insert into t values({', '.join('?' * len(names))})", [[r[c] for c in names] for r in rows])
-    db.execute(f"copy t to '{path}' (format parquet, compression zstd)")
-    db.close()
+    lines = path.with_name(path.name + ".rows")
+    try:
+        lines.write_text("".join(json.dumps({c: r[c] for c in names}) + "\n" for r in rows) or "{}\n")
+        typed = "{" + ", ".join(f"'{c}': 'varchar'" for c in names) + "}"
+        read = f"select * from read_json('{lines}', format='newline_delimited', columns={typed})"
+        db.execute(f"copy ({read}{'' if rows else ' limit 0'}) to '{path}' (format parquet, compression zstd)")
+    finally:
+        db.close()
+        lines.unlink(missing_ok=True)
 
 
 def rows_of(stage: str, envelope: dict[str, Any], head: str) -> dict[str, Rows]:
