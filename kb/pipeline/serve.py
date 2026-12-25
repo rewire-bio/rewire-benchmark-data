@@ -131,6 +131,7 @@ def _cast(payload: dict) -> Iterator[tuple[str, str]]:
         yield from (("system", name) for name in [member.get("name", ""), *member.get("printed", [])])
     for data in payload.get("data", []):
         yield from ((data.get("kind") or "dataset", name) for name in [data.get("name", ""), *data.get("printed", [])])
+    yield from (("not a system", label) for label in payload.get("not_systems") or {})  # refused, with a reason there
 
 
 def _links(payload: dict) -> Iterator[tuple[str, str]]:

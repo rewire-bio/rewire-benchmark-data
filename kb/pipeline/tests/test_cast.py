@@ -311,34 +311,52 @@ def test_a_name_can_be_looked_up_in_other_papers_readings(ctx, tmp_path, monkeyp
 
     assert elsewhere.root({}) is None and elsewhere.setting({}) == {}
     assert elsewhere.root({elsewhere.ENV: " /r "}) == Path("/r") and elsewhere.setting({elsewhere.ENV: "/r"})
-    member = {"name": "ESM-2", "printed": ["ESM2 (650M)", " "], "what": "protein language model"}
-    davis = {"name": "Davis", "kind": "benchmark", "what": "kinases"}
+    from kb.pipeline import api, serve
+    from kb.pipeline.contracts import Envelope
+    from kb.pipeline.store import Store
+
+    member = {"name": "ESM-2", "printed": ["ESM2 (650M)"], "what": "protein language model"}
+    davis, kiba = {"name": "Davis", "kind": "benchmark", "what": "kinases"}, {"name": "KIBA"}
     outputs = [
-        ("p1", "cast", {"members": [member], "not_systems": {"Davis": "a dataset"}}),
-        ("p2", "cast", {"members": [{"name": "esm 2"}], "data": [davis]}),
-        ("p3", "cast", {"not_systems": {"ESM-2": "an embedding input, not evaluated"}, "data": [{"name": "KIBA"}]}),
-        ("p3", "link", {"decisions": [
-            {"labels": ["ESM-2", "AUC"], "system": "model-esm2"},
-            {"labels": ["row 1"], "named": "ESM-2", "system": "model-esm2"},
-            {"labels": ["ESM-2"], "system": None},
-        ]}),
-        ("p4", "extract", {"records": []}),
+        ("p1", "cast", Cast(work_id="p1", members=[member], not_systems={"Davis": "a dataset"})),
+        ("p2", "cast", Cast(work_id="p2", members=[{"name": "esm 2"}], data=[davis])),
+        ("p3", "cast", Cast(work_id="p3", not_systems={"ESM-2": "an embedding  input, unscored"}, data=[kiba])),
     ]  # fmt: skip
-    seen = elsewhere.Seen(outputs)
+    held = tmp_path / "held"
+    store = Store(held)
+
+    def put(work, stage, payload):
+        at = f"2026-12-25T00:00:0{work[-1]}Z"
+        env = Envelope(stage=stage, version="v1", work_id=work, input_sha256="0" * 64, status="ok", created_at=at,
+                       payload=payload.model_dump())  # fmt: skip
+        store.write(stage, env)
+
+    for work, stage, payload in outputs:
+        put(work, stage, payload)
+    seen = elsewhere.Seen(api.operations(serve.Derived(held, text=False), api.Archive(None)))
     assert seen.look("esm-2", but="p9") == [
-        "listed as a system in 2 other papers: protein language model",
-        "linked to a system record of the store in 1 other paper: model-esm2",
-        "refused as a system in 1 other paper: an embedding input, not evaluated",
+        "listed as a system in 2 other papers",
+        "refused as a system in 1 other paper: an embedding input, unscored",
     ]
     # the paper in hand never sees its own earlier run
-    assert seen.look("ESM-2", but="p3") == ["listed as a system in 2 other papers: protein language model"]
+    assert seen.look("ESM-2", but="p3") == ["listed as a system in 2 other papers"]
+    assert seen.look("ESM-2", but="p1") == [
+        "listed as a system in 1 other paper",
+        "refused as a system in 1 other paper: an embedding input, unscored",
+    ]
     assert seen.look("Davis", but="p9") == [
-        "listed as data (benchmark) in 1 other paper: kinases",
+        "listed as data (benchmark) in 1 other paper",
         "refused as a system in 1 other paper: a dataset",
     ]
     assert seen.look("KIBA", but="p9") == ["listed as data (dataset) in 1 other paper"]
     assert seen.look("Nothing", but="p9") == ["No other paper's reading holds 'Nothing'."]
-    assert seen.key() == elsewhere.Seen(outputs).key() != elsewhere.Seen(outputs[:1]).key()
+    assert seen.look("ESM", but="p9") == ["No other paper's reading holds 'ESM'."]  # a part of a name is not the name
+    assert seen.look(" - ", but="p9") == ["No other paper's reading holds ' - '."]
+    assert elsewhere.taken("link", "named system") and elsewhere.taken("link", "system record") == ""
+    assert elsewhere.taken("records", "model") == "written as a model record"
+    first = seen.key()
+    put("p4", "cast", Cast(work_id="p4"))
+    assert first != elsewhere.Seen(api.operations(serve.Derived(held, text=False), api.Archive(None))).key()
 
     transcript = Transcript()
     answer = asyncio.run(elsewhere.lookup(seen, "p9", transcript).handler({"name": "KIBA"}))
