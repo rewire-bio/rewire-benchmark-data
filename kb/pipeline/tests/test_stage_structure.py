@@ -42,6 +42,67 @@ def test_markup_and_data_are_read_and_the_articles_pdf_is_left_to_its_markup(ctx
     assert ev.status == "fail" and ev.metrics["addresses_resolved"] < 1 and "prints '0.19'" in ev.notes[-1]
 
 
+def test_a_table_the_markup_holds_as_a_picture_is_read_from_the_pdf(ctx, monkeypatch):
+    from kb.pipeline.structure import read as readers
+
+    from .test_structure_pdf import PRINTED, make_pdf
+
+    def wrap(label, rows=b""):
+        return b"<table-wrap><label>" + label + b"</label><graphic/>" + rows + b"</table-wrap>"
+
+    def jats(*wraps):
+        return (
+            b"<article><body><sec><title>Results</title><p>Three callers ran.</p>"
+            + b"".join(wraps)
+            + b"</sec></body></article>"
+        )
+
+    three = jats(wrap(b"Table 1"), wrap(b"<bold>2.</bold>"), wrap(b"Table 3", b"<table><tr/></table>"))
+    assert readers.pictured_tables(three) == ["Table 1", "Table 2."]
+    assert readers.pictured_tables(jats(b"<table-wrap><graphic/></table-wrap>")) == [""]
+
+    second = [(72, 100, "Table 2. Run times"), (72, 120, "Caller"), (200, 120, "Hours"), (300, 120, "Cost"),
+              (72, 150, "Deep"), (200, 150, "4.5"), (300, 150, "9.5"),
+              (72, 180, "Strelka"), (200, 180, "1.5"), (300, 180, "2.5"),
+              (72, 200, "Union"), (200, 200, "6.5"), (300, 200, "7.5")]  # fmt: skip
+    both = make_pdf([[(72, 100, "Methods. We ran three callers on one sample.")], PRINTED, second])
+    asked = []
+
+    class Reader:
+        spent, counts = 0.0, {}
+
+        def __call__(self, data, number, lines):
+            asked.append(number)
+            two = {"label": "Table 2", "header_rows": 1, "rows": [["Caller", "Hours", "Cost"], ["Deep", "4.5", "9.5"]]}
+            return [GRID, {**two, "label": "Table 9"}] if number == 2 else [two]
+
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "openai/gpt-5.6-luna")
+    ctx.settings["table_reader"] = lambda cap: Reader()
+    stage = structure.StructureStage()
+
+    def run(markup):
+        asked.clear()
+        paper, held = work(("article-xml", markup), ("article-pdf", both))
+        ctx.settings["read_object"] = held.get
+        out = stage.run(paper, {}, ctx)
+        why = {k.split(":")[1]: v for k, v in out.document.unread.items() if k.endswith("article-pdf")}
+        return [t.label for t in out.document.tables], len(out.document.passages), list(asked), why
+
+    # Table 1 is a picture in the markup: its page of the PDF is read, and only that table of it.
+    assert run(jats(wrap(b"Table 1"))) == (
+        ["Table 1"],
+        1,
+        [2],
+        {"article-pdf": "read only for the 1 tables the markup holds as pictures"},
+    )
+    # A pictured table with no label cannot be told: every table of the PDF is read, its text still is not.
+    labels, passages, pages, _ = run(jats(b"<table-wrap><graphic/></table-wrap>"))
+    assert (labels, passages, sorted(set(pages))) == (["Table 1", "", "Table 2"], 1, [2, 3])
+    # Markup that holds its tables with their rows leaves the PDF unread, as before.
+    assert run(jats(wrap(b"Table 1", b"<table><tr><td>a</td><td>1</td></tr></table>")))[2:] == (
+        [], {"article-pdf": "the article's markup is read instead"})  # fmt: skip
+
+
 def test_a_pdf_only_paper_needs_a_reader(ctx, monkeypatch):
     paper, held = work(("article-pdf", PDF))
     ctx.settings["read_object"] = held.get

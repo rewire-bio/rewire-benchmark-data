@@ -343,6 +343,13 @@ def read_prose(
     )
 
 
+def table_name(text: str) -> str:
+    """A table's name as its caption or label starts with it, to tell the same table in two files:
+    "Table 1 | Statistics" and "TABLE 1." are both "table1". "" where the text names no table."""
+    found = CAPTION.match(text.strip())
+    return re.sub(r"[^a-z0-9]", "", found.group(0).lower()) if found else ""
+
+
 def read_pdf(
     data: bytes,
     at: dict[str, Any],
@@ -350,19 +357,26 @@ def read_pdf(
     number: int,
     transcribe: Transcribe,
     pages: list[list[list[Word]]] | None = None,
+    wanted: set[str] | None = None,
 ) -> tuple[list[Table], dict[str, str]]:
-    """The tables of each page that seems to hold one, and what was left out."""
+    """The tables of each page that seems to hold one, and what was left out. With `wanted` (table
+    names as `table_name` gives them), only those tables: a page is read when a caption on it
+    names one, and of its tables the ones so labelled are kept."""
     tables: list[Table] = []
     unread: dict[str, str] = {}
     pages = pages_of(data) if pages is None else pages
     for n, lines in enumerate(pages, 1):
         if not has_table(lines):
             continue
+        if wanted and not wanted & {table_name(line_text(line)) for line in lines}:
+            continue
         grids = transcribe(data, n, lines)
         if grids is None:
             unread[f"{name} page {n}"] = "the table reader gave no answer"
             continue
         for k, grid in enumerate(grids, 1):
+            if wanted and table_name(str(grid.get("label") or "")) not in wanted:
+                continue
             rows = [[str(c) for c in row] for row in grid.get("rows") or []]
             head = int(grid.get("header_rows") or 0)
             spans = merged(rows, head, lines)

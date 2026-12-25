@@ -41,14 +41,22 @@ class Unfaithful(Exception):
 
 
 def build(work_id: str, files: list[tuple[str, str, str, bytes]], tables_of: pdf.Transcribe | None = None,
-          by: str = "") -> Document:  # fmt: skip
+          by: str = "", tables_only: dict[str, set[str]] | None = None) -> Document:  # fmt: skip
     """`files` are (sha256, role, name, bytes) of one work's archived files. `tables_of` proposes the
-    grids of PDF tables and `by` names it (a model id, or "ruling lines"); without it PDFs are listed as unread."""
+    grids of PDF tables and `by` names it (a model id, or "ruling lines"); without it PDFs are listed as unread.
+    `tables_only` names, by sha256, the PDFs read for tables alone and which of them (none named: all)."""
     doc = Document(work_id=work_id, parser=Parser(name="kb.pipeline.structure", version=version(by)), files=[])
     for sha, role, name, data in sorted(files, key=lambda f: (f[1], f[0])):
         doc.files.append(SourceFile(sha256=sha, role=role, name=name))
         tables, passages, unread = readers.read_file(
-            sha, name, data, None, (len(doc.tables) + 1, len(doc.passages) + 1), tables_of, by
+            sha,
+            name,
+            data,
+            None,
+            (len(doc.tables) + 1, len(doc.passages) + 1),
+            tables_of,
+            by,
+            (tables_only or {}).get(sha),
         )
         doc.tables += tables
         doc.passages += passages
