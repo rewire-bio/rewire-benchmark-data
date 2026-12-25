@@ -1950,70 +1950,70 @@ def test_records_writes_the_listed_data_only_when_switched_on(linked, monkeypatc
     assert stage.evaluate(make_work(), lost, inputs, linked).status == "fail"
 
 
-def test_a_figure_that_names_no_system_reports_the_papers_one_own_system():
+def test_a_figure_whose_subjects_are_no_systems_reports_the_papers_one_own_system():
     def value(pred_id, labels, figure=None, **more):
         return {"pred_id": pred_id, "kind": "figure" if figure else "table", "value": "0.9", "labels": labels,
                 "file": "a.pdf", "figure_id": figure, "table_ref": None if figure else "T1", **more}  # fmt: skip
 
     values = [
-        value("a", ["Training", "Sensitivity"], "Figure 2"),
-        value("b", ["Validation", "Sensitivity"], "Figure 2"),
+        value("a", ["Training", "Sensitivity"], "Figure 2", system="Training", reading={"concept": "sensitivity"}),
+        value("b", ["All", "Sensitivity"], "Figure 2"),
         value("c", ["OurNet", "AUC"]),
         value("d", ["Cohort size", "n"]),  # a row of a table whose other row names a system
         {"pred_id": "e", "kind": "text", "value": "0.5", "labels": ["overall"]},
+        value("f", ["bar 1", "AUC"], "Figure S9"),  # bars nobody named: several systems, for all the paper says
+        value("g", ["Validation", "AUC"], "Figure 3"),
+        value("h", ["Validation", "F1"], "Figure 3"),
     ]
     extraction = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
     members = [{"name": "OurNet", "own": True}, {"name": "OurNet-small", "own": True, "variant_of": "OurNet"},
                {"name": "Baseline"}]  # fmt: skip
-    cast = Cast(work_id="doi:10.1/x", caster="local:m", members=members)
+    refusals = {"Training": "a cohort, not a system", "validation": "a cohort"}
+    cast = Cast(work_id="doi:10.1/x", caster="local:m", members=members, not_systems=refusals)
     held = records.casting.applied(extraction, cast)
+    called = {"model-ournet": "OurNet (base)", "method-other": "Spearman"}
 
-    def links(**of_c):
-        decisions = [{"pred_id": p, "labels": []} for p in "abde"] + [{"pred_id": "c", "labels": [], **of_c}]
+    def links(**systems):
+        decisions = [{"pred_id": p, "labels": [], "system": systems.get(p)} for p in "abcdefgh"]
         return Links(work_id="doi:10.1/x", paper="p", matcher="resolve", decisions=decisions)
 
-    # the figure's values take the record the paper's named values of that system were linked to
-    out, linked_ = records.alone(held, links(system="model-ournet"), cast)
-    by = {r.pred_id: r for r in out.records}
-    assert by["a"].system == "OurNet" and by["a"].labels == ["OurNet", "Training", "Sensitivity"]
+    def given(linked, cast=cast, called=called):
+        out, after = records.alone(held, linked, cast, called)
+        return {r.pred_id: r for r in out.records}, {d.pred_id: d for d in after.decisions}
+
+    # a figure with a refused label takes the system and the record its named values were linked to
+    by, decided = given(links(c="model-ournet"))
+    assert by["a"].system == by["b"].system == "OurNet" and by["a"].labels == ["OurNet", "Training", "Sensitivity"]
     assert by["a"].model_extra["cast"] == {"member": "OurNet", "alone": True}
-    decided = {d.pred_id: d for d in linked_.decisions}
-    assert decided["a"].system == decided["b"].system == "model-ournet" and decided["a"].named is None
-    assert "one own system" in decided["a"].why
-    # the table row beside a named row and the text result are left as they were
+    assert decided["a"].system == decided["b"].system == decided["g"].system == "model-ournet"
+    assert decided["a"].named is None and "one own system" in decided["a"].why
+    # the table row beside a named row, the text result and the unnamed bars are left as they were
     assert by["d"].system is None and decided["d"].system is None and by["e"].labels == ["overall"]
-    assert records.unlisted(out, linked_)[1] == [{"pred_id": "d", "fate": "no_system_named"},
-                                                 {"pred_id": "e", "fate": "no_system_named"}]  # fmt: skip
-    # with no record for the system, they are a new system under its name
-    _, fresh = records.alone(held, links(named="OurNet"), cast)
-    assert {d.pred_id: (d.system, d.named) for d in fresh.decisions}["a"] == (None, "OurNet")
-    # two own systems, no link decisions, or a name read for one value of the figure: nothing is given
-    two = Cast(work_id="doi:10.1/x", caster="local:m", members=[*members, {"name": "OtherNet", "own": True}])
-    assert records.alone(held, links(), two)[0] == held and records.alone(held, None, cast) == (held, None)
+    assert by["f"].system is None and decided["f"].system is None
+    # a value of the figure linked to the system's record by what the paper says is told too
+    by, decided = given(links(a="model-ournet"))
+    assert by["b"].system == "OurNet" and decided["b"].system == "model-ournet"
+    # a record the store calls something else is not the system's: the linked value keeps its figure
+    # as it was, and the other figure is a new system under the paper's name
+    by, decided = given(links(a="method-other", c="method-other"))
+    assert by["a"].system == "Training" and by["b"].system is None
+    assert (by["g"].system, decided["g"].system, decided["g"].named) == ("OurNet", None, "OurNet")
+    # two records called like the system: neither is chosen
+    by, decided = given(links(c="model-ournet", g="model-b"), called={**called, "model-b": "ournet"})
+    assert decided["a"].named == "OurNet" and by["g"].system is None
+    # a name the link stage read for one value of the figure keeps the figure as it was ...
     read = links()
-    read = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) if d.pred_id == "a" else d
+    read = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) if d.pred_id == "g" else d
                                                  for d in read.decisions]})  # fmt: skip
-    assert records.alone(held, read, cast)[0] == held
-    # ... unless that name is a label the cast's own session refused as a system ("Training": a cohort)
-    knowing = cast.model_copy(update={"not_systems": {"x": "a cohort, not a system"}})
-    given, _ = records.alone(held, read, knowing)
-    assert {r.pred_id: r.system for r in given.records}["a"] == "OurNet"
-    # and a value left with only such a name starts no system of that name
+    assert given(read)[0]["h"].system is None
+    # ... unless that name is itself a label the cast refused
+    knowing = cast.model_copy(update={"not_systems": {**refusals, "x": "a cohort"}})
+    assert given(read, knowing)[0]["h"].system == "OurNet"
+    # two own systems, no link decisions, or no refusals: nothing is given
+    two = cast.model_copy(update={"members": [*cast.members, cast.members[0].model_copy(update={"name": "Other"})]})
+    assert records.alone(held, links(), two)[0] == held and records.alone(held, None, cast) == (held, None)
+    assert records.alone(held, links(), cast.model_copy(update={"not_systems": {}}))[0] == held
+    # a value left with only a refused name starts no system of that name
     lone = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) for d in read.decisions]})
-    assert [f["pred_id"] for f in records.unlisted(held, lone, knowing)[1]] == ["a", "b", "d", "e"]
+    assert [f["pred_id"] for f in records.unlisted(held, lone, knowing)[1]] == ["a", "b", "d", "e", "f", "g", "h"]
     assert records.unlisted(held, lone, cast)[1] == []
-    # a reading that took a refused label for the subject, linked to the system's record by what the
-    # paper says of it: the value is the system's, and so are the unlinked values of the same figure
-    told = [
-        value("a", ["Training", "Sensitivity"], "Figure 2", system="Training", reading={"concept": "sensitivity"}),
-        value("b", ["Validation", "Sensitivity"], "Figure 2"),
-        value("f", ["Other", "Sensitivity"], "Figure 3", system="Other", reading={"concept": "sensitivity"}),
-    ]
-    told = records.casting.applied(Extraction(work_id="doi:10.1/x", extractor_version="v", records=told), cast)
-    refusing = cast.model_copy(update={"not_systems": {"Training": "a cohort, not a system"}})
-    put = [{"pred_id": "a", "labels": [], "system": "model-ournet"}, {"pred_id": "b", "labels": []},
-           {"pred_id": "f", "labels": [], "system": "model-other"}]  # fmt: skip
-    put = Links(work_id="doi:10.1/x", paper="p", matcher="resolve", decisions=put)
-    out, linked_ = records.alone(told, put, refusing)
-    assert [(r.pred_id, r.system) for r in out.records] == [("a", "OurNet"), ("b", "OurNet"), ("f", "Other")]
-    assert [d.system for d in linked_.decisions] == ["model-ournet", "model-ournet", "model-other"]
