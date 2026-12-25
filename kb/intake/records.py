@@ -446,9 +446,12 @@ def codes(preds: list[dict]) -> frozenset[str]:
 def read_label(pred: dict, name: str) -> str:
     """The label of a value that states `name`, the system the link stage read for it: the same
     text, whatever its case and spacing. Empty when none does."""
-    want = re.sub(r"\s+", " ", name).strip().casefold()
+    def plain(text: str) -> str:  # "Glide SP" is the label "Glide_SP"
+        return re.sub(r"[\s_]+", " ", text).strip().casefold()
+
+    want = plain(name)
     labels = [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
-    return next((t.strip() for t in labels if want and re.sub(r"\s+", " ", t).strip().casefold() == want), "")
+    return next((t.strip() for t in labels if want and plain(t) == want), "")
 
 
 def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> str:
@@ -459,6 +462,12 @@ def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str]
     def name(text: str) -> bool:
         return bool(text) and not (vocab and vocab.heading(text)) and (text in coded or not NOT_A_NAME.match(text))
 
+    subject = (pred.get("system") or "").strip()
+    if pred.get("reading") and subject and not NOT_A_NAME.match(subject):
+        # A table read as a whole said which label is the subject and which the quantity, so a
+        # subject that also reads as a metric's short name is still the subject ("Glide_SP", a
+        # docking mode, not specificity; "LR", logistic regression, not a likelihood ratio).
+        return subject
     rows, columns = pred.get("row_labels"), pred.get("column_labels")
     first = [pred.get("system") or "", *(rows if rows is not None and columns is not None else pred.get("labels") or [])]
     for text in first:
