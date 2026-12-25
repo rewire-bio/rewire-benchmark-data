@@ -1771,7 +1771,7 @@ def test_records_holds_each_value_against_the_cast(linked):
     assert "outside_cast" not in plain.counts
 
 
-def test_a_label_nobody_took_for_a_system_starts_no_new_system(linked):
+def test_a_label_nobody_took_for_a_system_starts_no_new_system(linked, monkeypatch):
     inputs, _ = read_inputs()
     seen: list[dict] = []
 
@@ -1809,6 +1809,19 @@ def test_a_label_nobody_took_for_a_system_starts_no_new_system(linked):
     assert {first, second} <= {r["pred_id"] for r in seen} and "no_system_named" not in batch.counts
     # without a link stage's decisions nothing is left out
     assert records.unlisted(records.casting.applied(inputs["extract"], held), None)[1] == []
+    # with PIPELINE_DIRECTIONS on, the written records are asked for the directions their concepts lack
+    stage = records.RecordsStage()
+    before = (stage.version(), {f.name for f in stage.code_files()})
+    monkeypatch.setenv(records.DIRECTIONS, "1")
+    assert stage.settings()["directions"] == "on" and stage.version() != before[0]
+    assert {f.name for f in stage.code_files()} - before[1] == {"directions.py", "directions.md"}
+    shown: list = []
+    linked.settings["directions"] = lambda made, preds, title, session: (
+        shown.append((len(made), len(preds))) or made,
+        3,
+    )
+    batch = stage.run(make_work(), {**inputs, "cast": held, "link": one}, linked)
+    assert batch.counts["direction_from_paper"] == 3 and shown[0][0] == len(GOOD) and shown[0][1] > 0
 
 
 def test_link_takes_the_subject_the_cast_moved(linked, monkeypatch):
