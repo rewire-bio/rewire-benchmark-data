@@ -13,6 +13,7 @@ from kb.pipeline.agent.harness import Runner
 from kb.pipeline.contracts import Envelope, FieldValue, Row, Rows
 from kb.pipeline.stages import rows as rows_stage
 from kb.pipeline.store import Store
+from kb.pipeline.structure.model import Address
 from kb.pipeline.tests.conftest import Fake, make_work
 from kb.pipeline.tests.test_agent import plain_server, result, scripted
 from kb.pipeline.tests.test_rows import SCHEMA, table_and_document
@@ -141,6 +142,54 @@ def test_supplements_the_pipeline_reads_without_a_model_are_handed_on_when_asked
     assert roles(tmp_path / "plain") == ["0", "1", "3"]
 
 
+def test_a_full_listing_in_a_supplement_is_left_out_of_the_database(tmp_path: Path) -> None:
+    def place(file: str) -> Address:
+        return Address(file=file, kind="xpath", value="/a", exact="1")
+
+    def rows_of(table: str, file: str, n: int) -> list[Row]:
+        value = FieldValue(value="1", printed_at=[place(file)])
+        return [Row(table="score", source_table=table, region=0, fields={"value": value}) for _ in range(n)]
+
+    files = [{"sha256": "a" * 64, "role": "article-xml"}, {"sha256": "b" * 64, "role": "supplement"}]
+    (tmp_path / "works.jsonl").write_text(json.dumps({"work_id": "pmc:PMC1", "files": files}) + "\n")
+    told = Row(table="score", source_table="p1", region=0, fields={"value": FieldValue(value="1", given=True)})
+    held = [*rows_of("t1", "a" * 64, 5), *rows_of("t2", "b" * 64, 5), *rows_of("t3", "b" * 64, 2), *[told] * 4]
+    paper = Rows(work_id="pmc:PMC1", schema_name="scores", schema_sha256="0" * 64, rows=held)
+    small = Rows(work_id="pmc:PMC2", schema_name="scores", schema_sha256="0" * 64, rows=rows_of("t2", "b" * 64, 3))
+    kept, left = curate.without_listings([paper, small], tmp_path, 3)
+    # the article's table and the text are kept whatever their size; of the supplement, only the small table
+    assert [r.source_table for r in kept[0].rows] == ["t1"] * 5 + ["t3"] * 2 + ["p1"] * 4 and kept[1] is small
+    assert left == [("pmc:PMC1", "t2", 5)]
+    assert curate.without_listings([paper], tmp_path, 0) == ([paper], [])
+    # the run says what it left out
+    schema_file = tmp_path / "scores.json"
+    schema_file.write_text(json.dumps(SCHEMA))
+    _, sha = schema_mod.load(schema_file)
+    listed = tmp_path / "papers.txt"
+    listed.write_text("PMC1\n")
+
+    def archive(request: str, folder: Path) -> dict:
+        folder.mkdir(parents=True)
+        for name in ("article.xml", "supplement.csv"):
+            (folder / name).write_text(name)
+        made = [{"key": "article.xml", "role": "article-xml", "sha256": "a" * 64, "bytes": 5},
+                {"key": "supplement.csv", "role": "supplement", "sha256": "b" * 64, "bytes": 5}]  # fmt: skip
+        return {"status": "archived", "work_id": "pmc:PMC1", "title": "A paper", "files": made}
+
+    def run(args: list[str]) -> int:
+        payload = paper.model_copy(update={"schema_sha256": sha}).model_dump(mode="json")
+        env = Envelope(stage="rows", version="v1", work_id="pmc:PMC1", input_sha256="0" * 64, status="ok",
+                       created_at="2026-12-25T00:00:00Z", payload=payload)  # fmt: skip
+        Store(Path(args[args.index("--root") + 1])).write("rows", env)
+        return 0
+
+    out = tmp_path / "out"
+    done = curate.curate(listed, schema_file, out, run, archive=archive, supplements=True, supplement_rows=3)
+    assert done["rows"] == 11
+    text = (out / "report.md").read_text()
+    assert "1 supplementary tables gave more than 3 rows each" in text and "- pmc:PMC1: table t2, 5 rows" in text
+
+
 def test_nothing_collected_runs_nothing_and_says_so(tmp_path: Path) -> None:
     schema_file = tmp_path / "scores.json"
     schema_file.write_text(json.dumps(SCHEMA))
@@ -171,7 +220,7 @@ def test_papers_are_collected_from_open_sources_without_a_model(tmp_path: Path, 
 def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkeypatch, capsys) -> None:
     asked: list[bool] = []
 
-    def fake(papers, schema, out, run, cap_usd, workers, wanted, supplements):
+    def fake(papers, schema, out, run, cap_usd, workers, wanted, supplements, supplement_rows):
         out.mkdir()
         (out / "report.md").write_text("the report")
         asked.append(supplements)
