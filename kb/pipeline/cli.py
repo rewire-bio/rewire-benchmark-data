@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     traced.add_argument("--stage", help="only this stage")
     traced.add_argument("--full", action="store_true", help="print long texts whole, not their first lines")
     whole = sub.add_parser("corpus", help="build a whole-corpus pass from the stored outputs of every paper")
-    whole.add_argument("name", choices=[corpus_pass.NAMES])
+    whole.add_argument("name", choices=[corpus_pass.NAMES, corpus_pass.GROUPS])
     whole.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     ents = sub.add_parser("entities", help="the names the stored mentions print across all papers")
     ents.add_argument("--root", type=Path, default=ROOT / ".pipeline")
@@ -417,6 +417,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(held))
         return 0
     if args.command == "corpus":
+        if args.name == corpus_pass.GROUPS:
+            print(json.dumps(corpus_pass.groups(args.root), indent=1))
+            return 0
         print(json.dumps(corpus_pass.names(args.root, mentions_stage.record_names), indent=1))
         return 0
     if args.command == "entities":
