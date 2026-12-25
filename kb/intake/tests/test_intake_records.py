@@ -23,10 +23,12 @@ def test_numeric_reads_the_whole_printed_value():
         # a footnote letter after the percent sign
         "16%b (13%\u201320%)": ("16", True),
         "0.302 (\u00b1 0.003)": ("0.302", False),
+        # a count printed with its total
+        "12/40": ("12", False), "0/5": ("0", False), "5 / 5": ("5", False),
     }
     for printed, want in cases.items():
         assert records.numeric(printed) == want, printed
-    for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "12/40", "1,2", "-", "NA", "- ", "0.5 - 0.3",
+    for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "5/3", "0.71/0.65", "3/4/5", "1,2", "-", "NA", "- ", "0.5 - 0.3",
                     "0.5 (p < 0.05)", "3 (2 mm)", "12 (weeks)", "5k", "16b (13)", "0.9661\u20130.9716"):
         assert records.numeric(printed) == (None, False), printed
 
@@ -254,6 +256,9 @@ def test_figure_values_with_the_same_labels_are_told_apart_by_panel():
     # one value read twice is a duplicate; another value under the same labels and panel is not, and the fate says so
     assert out["counts"]["duplicate_other_value"] == 1
     assert [f.get("other_value") for f in out["fates"] if f["fate"] == "duplicate"] == [None, "37.8"]
+    # the second reading of a value names the result that stands for it; another value names none
+    stands = next(r["id"] for r in results if r["attributes"]["printed_value"] == "37.8")
+    assert [f.get("result") for f in out["fates"] if f["fate"] == "duplicate"] == [stands, None]
 
 
 def test_two_values_at_one_place_under_other_labels_are_written_once():
@@ -262,6 +267,7 @@ def test_two_values_at_one_place_under_other_labels_are_written_once():
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     assert out["counts"]["written"] == 1 and out["counts"]["duplicate"] == 1
+    assert [f["result"] for f in out["fates"] if f["fate"] == "duplicate"] == [f["result"] for f in out["fates"] if f["fate"] == "written"]
 
 
 def test_spread_columns_become_the_uncertainty_of_the_value_to_their_left():

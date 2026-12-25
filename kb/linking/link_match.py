@@ -280,3 +280,7 @@ def label_start(item: dict, catalogue: Catalogue) -> dict:
 
 
 MATCHERS = {"whole-label": whole_label, "label-start": label_start, "always-new": always_new, "exact-label": exact_label, "phrase": phrase, "ranked": ranked}
+
+from link_library import MATCHERS as LIBRARY  # noqa: E402
+
+MATCHERS.update(LIBRARY)

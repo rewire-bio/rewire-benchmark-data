@@ -94,6 +94,21 @@ FIGURES_ONLY = "article figures"  # manifest role of a PDF kept beside the artic
 FIGURES_AND_TABLES = "article figures and tables"
 
 
+def table_name(text: str) -> str:
+    """A table's name as its caption or label starts with it, to compare a PDF page's caption with
+    the markup's label: "Extended Data Table 1 | Statistics" and "EXTENDED DATA TABLE 1." are both
+    "extendeddatatable1". "" where the text does not start as a table's name."""
+    found = pdf_rules.CAPTION.match(text.strip())
+    return re.sub(r"[^a-z0-9]", "", found.group(0).lower()) if found else ""
+
+
+def only_tables(folder: Path) -> dict[str, set[str]]:
+    """For PDFs read for some tables alone (those the markup holds as pictures), their names."""
+    manifest = folder / "manifest.json"
+    files = json.loads(manifest.read_text()).get("files", []) if manifest.is_file() else []
+    return {f["path"]: {table_name(t) for t in f["tables"]} for f in files if f.get("role") == FIGURES_AND_TABLES and f.get("tables")}
+
+
 def figures_only(folder: Path) -> set[str]:
     """PDFs read for their figures alone, because the article's text and tables come from markup."""
     manifest = folder / "manifest.json"

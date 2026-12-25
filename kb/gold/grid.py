@@ -263,15 +263,31 @@ def finish_table(anchors: dict, header_rows: set[int] | None) -> tuple[list[dict
 
 # ------------------------------------------------------------------------------- spreadsheets
 
-def xlsx_tables(path: Path, rel: str):
+def full(grid: dict, most: int | None) -> bool:
+    """Whether a sheet being read already holds `most` cells. A reader asks before each row, so the
+    sheet is cut between rows. A longer sheet is per-item data, and its first rows show what it
+    holds; read whole, one of 2.8 million cells made a 2.3 GB grid."""
+    return most is not None and len(grid) >= most
+
+
+def sheet_table(rel: str, name: str | None, hidden: bool, cut: int | None) -> dict:
+    table = {"kind": "sheet", "file": rel, "sheet": name, "hidden": hidden, "table_locator": f"{rel}!{name}" if name else rel}
+    return {**table, "rows_from_not_read": cut} if cut else table
+
+
+def xlsx_tables(path: Path, rel: str, most: int | None = None):
     import openpyxl
     wb = openpyxl.load_workbook(path, data_only=True)
     for ws in wb.worksheets:
         grid = {}
         merged = {}
+        cut = None
         for rng in ws.merged_cells.ranges:
             merged[(rng.min_row, rng.min_col)] = (rng.max_row - rng.min_row + 1, rng.max_col - rng.min_col + 1)
-        for row in ws.iter_rows():
+        for number, row in enumerate(ws.iter_rows(), start=1):
+            if full(grid, most):
+                cut = number
+                break
             for cell in row:
                 if cell.value is None or (isinstance(cell.value, str) and not cell.value.strip()):
                     continue
@@ -283,17 +299,20 @@ def xlsx_tables(path: Path, rel: str):
                     "stored": stored_text(cell.value), "number_format": cell.number_format, "display": shown,
                     "value": value, "marker": marker, "_rowspan": rs, "_colspan": cs}
         cells, size = finish_table(grid, None)
-        yield {"kind": "sheet", "file": rel, "sheet": ws.title, "hidden": ws.sheet_state != "visible",
-               "table_locator": f"{rel}!{ws.title}"}, cells, size
+        yield sheet_table(rel, ws.title, ws.sheet_state != "visible", cut), cells, size
 
 
-def xls_tables(path: Path, rel: str):
+def xls_tables(path: Path, rel: str, most: int | None = None):
     import xlrd
     wb = xlrd.open_workbook(str(path), formatting_info=True)
     for sh in wb.sheets():
         merged = {(r0 + 1, c0 + 1): (r1 - r0, c1 - c0) for r0, r1, c0, c1 in sh.merged_cells}
         grid = {}
+        cut = None
         for r in range(sh.nrows):
+            if full(grid, most):
+                cut = r + 1
+                break
             for c in range(sh.ncols):
                 cell = sh.cell(r, c)
                 if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
@@ -319,15 +338,18 @@ def xls_tables(path: Path, rel: str):
                     "stored": stored_text(v), "number_format": fmt, "display": shown, "value": value, "marker": marker,
                     "_rowspan": rs, "_colspan": cs}
         cells, size = finish_table(grid, None)
-        yield {"kind": "sheet", "file": rel, "sheet": sh.name, "hidden": bool(sh.visibility),
-               "table_locator": f"{rel}!{sh.name}"}, cells, size
+        yield sheet_table(rel, sh.name, bool(sh.visibility), cut), cells, size
 
 
-def delimited_tables(path: Path, rel: str, delim: str):
+def delimited_tables(path: Path, rel: str, delim: str, most: int | None = None):
     raw = path.read_bytes()
     text = raw.decode("utf-8-sig", errors="replace")
     grid = {}
+    cut = None
     for r, row in enumerate(csv.reader(io.StringIO(text), delimiter=delim), start=1):
+        if full(grid, most):
+            cut = r
+            break
         for c, v in enumerate(row, start=1):
             if not v.strip():
                 continue
@@ -335,7 +357,7 @@ def delimited_tables(path: Path, rel: str, delim: str):
             grid[(r, c)] = {"locator": {"kind": "spreadsheet", "file": rel, "sheet": None, "cell": f"{col_letter(c)}{r}"},
                             "stored": v, "number_format": None, "display": v, "value": value, "marker": marker}
     cells, size = finish_table(grid, None)
-    yield {"kind": "sheet", "file": rel, "sheet": None, "hidden": False, "table_locator": rel}, cells, size
+    yield sheet_table(rel, None, False, cut), cells, size
 
 
 # ------------------------------------------------------------------------------------ markup
@@ -580,7 +602,9 @@ def sample_addresses(paper_key: str, table: dict, cells: list[dict], n: int) -> 
     return sorted(a for _, a in keyed[:n])
 
 
-def run(folder: Path, paper_key: str) -> tuple[dict, list[dict]]:
+def run(folder: Path, paper_key: str, most: int | None = None) -> tuple[dict, list[dict]]:
+    """The floor and the grid of a paper's folder. With `most`, a sheet is read up to the row at
+    which it holds that many cells, and its floor entry says from which row it was not read."""
     manifest = json.loads((folder / "manifest.json").read_text())
     files = []
     for f in manifest["files"]:
@@ -597,11 +621,11 @@ def run(folder: Path, paper_key: str) -> tuple[dict, list[dict]]:
         gens = []
         try:
             if kind == "xlsx":
-                gens = xlsx_tables(p, f["path"])
+                gens = xlsx_tables(p, f["path"], most)
             elif kind == "xls":
-                gens = xls_tables(p, f["path"])
+                gens = xls_tables(p, f["path"], most)
             elif kind in ("csv", "tsv"):
-                gens = delimited_tables(p, f["path"], "," if kind == "csv" else "\t")
+                gens = delimited_tables(p, f["path"], "," if kind == "csv" else "\t", most)
             elif kind == "jats":
                 gens = jats_tables(p, f["path"])
                 for s in jats_supplements(p, f["path"]):
