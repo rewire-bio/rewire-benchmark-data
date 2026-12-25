@@ -346,31 +346,41 @@ def read_prose(
 STARTS_NUMBER = re.compile(r"^[-+\u2212\u00b1(<>~\u2264\u2265]*\d")
 
 
+MOSTLY = 0.8  # of a column's filled cells are numbers: it is a column of values
+
+
 def stacked(grid: dict[str, Any]) -> list[dict[str, Any]]:
     """A frame can hold two tables, one above the other under one caption, each with its own line
     of headings. Read as one table, the second line of headings is a row of the first, and the
     values under it take the first table's headings. So a body row is the start of a new table when
     it is a line of headings: every cell filled, none a number, the cells after the first unlike
-    each other and unlike anything else in their columns, and numbers both above and below it in
-    those columns. A row of one group name, and a row of "n.a." or other repeated words, is not one."""
+    each other and unlike anything else in their columns, and each of those columns a column of
+    numbers, of two rows or more, both above the row and below it. A row of one group name, a row of "n.a." or other
+    repeated words, and a row of names in a table of settings or descriptions, where the columns
+    hold words with a number here and there, is not one."""
     rows = [[str(c) for c in row] for row in grid.get("rows") or []]
     head = int(grid.get("header_rows") or 0)
 
-    def numbers(row: list[str]) -> bool:
-        return any(STARTS_NUMBER.match(c.strip()) for c in row[1:])
-
-    for r in range(head + 1, len(rows) - 1):
+    def names(r: int) -> bool:
         cells = [c.strip() for c in rows[r]]
-        rest = cells[1:]
-        names = len(rest) >= 2 and all(c and re.search(r"[^\W\d_]", c) and not STARTS_NUMBER.match(c) for c in cells)
-        if not names or len({c.lower() for c in rest}) < len(rest):
+        return len(cells) > 2 and all(c and re.search(r"[^\W\d_]", c) and not STARTS_NUMBER.match(c) for c in cells)
+
+    def numeric(column: list[str]) -> bool:
+        filled = [c for c in column if c.strip()]
+        return bool(filled) and len([c for c in filled if STARTS_NUMBER.match(c.strip())]) >= MOSTLY * len(filled)
+
+    for r in range(len(rows) - 3, head + 1, -1):  # the lowest line of headings first
+        rest = [c.strip() for c in rows[r]][1:]
+        if not names(r) or len({c.lower() for c in rest}) < len(rest):
             continue
         said = {(i, row[i].strip().lower()) for k, row in enumerate(rows) if k != r for i in range(1, len(row))}
         if any((i, c.lower()) in said for i, c in enumerate(rest, 1)):
             continue
-        if any(numbers(row) for row in rows[head:r]) and numbers(rows[r + 1]):
-            first = {**grid, "rows": rows[:r]}
-            return [first, *stacked({**grid, "header_rows": 1, "rows": rows[r:]})]
+        start = next((k + 1 for k in range(r - 1, head - 1, -1) if names(k)), head)
+        parts = (rows[start:r], rows[r + 1 :])
+        columns = [[row[i] for row in part if i < len(row)] for part in parts for i in range(1, len(rest) + 1)]
+        if all(len(part) >= 2 for part in parts) and all(numeric(column) for column in columns):
+            return [*stacked({**grid, "rows": rows[:r]}), {**grid, "header_rows": 1, "rows": rows[r:]}]
     return [grid]
 
 

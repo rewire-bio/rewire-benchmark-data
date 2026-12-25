@@ -68,11 +68,14 @@ def label_columns(table: dict) -> set[int]:
     return out
 
 
+MOSTLY = 0.8  # of a column's filled cells are numbers: it is a column of values
+
+
 def stacked(table: dict) -> list[dict]:
     """Two tables printed one above the other under one caption come back as one, the second's
     line of headings as a row. That row starts a new table: its label and every cell are names,
-    the cells unlike each other and unlike anything else in their columns, with numbers in the rows
-    above and in the row below. The same rule as `kb.pipeline.structure.pdf.stacked`, on this
+    the cells unlike each other and unlike anything else in their columns, and each column a column
+    of numbers, of two rows or more, both above the row and below it. The same rule as `kb.pipeline.structure.pdf.stacked`, on this
     arm's shape of a table."""
     rows = table["rows"]
 
@@ -82,17 +85,28 @@ def stacked(table: dict) -> list[dict]:
     def named(value: str) -> bool:
         return any(ch.isalpha() for ch in value) and not starts(value)
 
-    for r in range(1, len(rows) - 1):
+    def numeric(column: list[str]) -> bool:
+        filled = [c for c in column if c.strip()]
+        return bool(filled) and len([c for c in filled if starts(c)]) >= MOSTLY * len(filled)
+
+    def names(r: int) -> bool:
+        cells = rows[r]["cells"]
+        return len(cells) >= 2 and named(rows[r]["label"]) and all(named(c) for c in cells)
+
+    for r in range(len(rows) - 3, 1, -1):  # the lowest line of headings first
         cells = [c.strip() for c in rows[r]["cells"]]
-        if len(cells) < 2 or not named(rows[r]["label"]) or not all(named(c) for c in cells):
+        if not names(r) or len({c.lower() for c in cells}) < len(cells):
             continue
         said = {(i, c.strip().lower()) for k, row in enumerate(rows) if k != r for i, c in enumerate(row["cells"])}
         said |= {(i, column["header"].strip().lower()) for i, column in enumerate(table["columns"])}
-        if len({c.lower() for c in cells}) < len(cells) or any((i, c.lower()) in said for i, c in enumerate(cells)):
+        if any((i, c.lower()) in said for i, c in enumerate(cells)):
             continue
-        if any(starts(c) for row in rows[:r] for c in row["cells"]) and any(starts(c) for c in rows[r + 1]["cells"]):
+        start = next((k + 1 for k in range(r - 1, -1, -1) if names(k)), 0)
+        parts = (rows[start:r], rows[r + 1 :])
+        columns = [[row["cells"][i] for row in part if i < len(row["cells"])] for part in parts for i in range(len(cells))]
+        if all(len(part) >= 2 for part in parts) and all(numeric(column) for column in columns):
             below = {**table, "columns": [{"group": "", "header": c} for c in cells], "rows": rows[r + 1 :]}
-            return [{**table, "rows": rows[:r]}, *stacked(below)]
+            return [*stacked({**table, "rows": rows[:r]}), below]
     return [table]
 
 
