@@ -37,6 +37,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 NAME = r"^[a-z][a-z0-9_]*$"
 FieldType = Literal["number", "name", "text", "category"]
+RESERVED = frozenset({"row_id", "work_id", "source_table"})
+ADDED = ("_entity", "_number", "_spread")
 
 
 class Closed(BaseModel):
@@ -68,6 +70,14 @@ class SchemaTable(Closed):
         bad = [name for name in self.fields if not re.match(NAME, name)]
         if bad:
             raise ValueError(f"field names are lower-case words joined by _: {', '.join(bad)}")
+        # the columns the database view adds beside the fields (kb/pipeline/database.py)
+        taken = RESERVED | {f"{name}{part}" for name in self.fields for part in ADDED}
+        clash = [name for name in self.fields if name in taken]
+        if clash:
+            raise ValueError(
+                f"field names the database view uses for its own columns: {', '.join(clash)} "
+                f"({', '.join(sorted(RESERVED))}, and a field's name followed by {', '.join(ADDED)})"
+            )
         return self
 
 

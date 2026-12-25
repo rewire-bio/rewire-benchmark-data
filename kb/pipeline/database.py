@@ -78,23 +78,27 @@ def quoted(name: str) -> str:
 
 MINUS = str.maketrans({"\u2212": "-", "\u2013": "-", "\u2012": "-", "\u00d7": "x", "\u2009": "", "\u00a0": " "})
 ONE = r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?"
-POWER = r"(?:\s*x\s*10\s*\^?\s*([-+]?\d+))?"
-PRINTED = re.compile(rf"^\s*[<>~\u2248\u2264\u2265]?\s*({ONE}){POWER}(?:\s*(?:\u00b1|\+/-)\s*({ONE}){POWER})?")
+POWER = r"(?:\s*x\s*10\s*\^\s*([-+]?\d+)|\s*x\s*10(-\d+))?"
+# what may follow a number: nothing, a space, a bracket, a percent sign or a unit
+END = r"(?!\s*x\s*10)(?=$|[\s%(\[;]|[^\W\d])"
+PRINTED = re.compile(rf"^\s*[<>~\u2248\u2264\u2265]?\s*({ONE}){POWER}(?:\s*(?:\u00b1|\+/-)\s*({ONE}){POWER})?{END}")
 
 
 def number_of(printed: str) -> tuple[float | None, float | None]:
     """The number a printed value starts with, and the spread after a plus-minus sign when there is
     one: "17.10 \u00b1 0.50 (17.7)" is (17.1, 0.5), "1.2 \u00d7 10\u22123" is (0.0012, None). (None, None)
-    when the value does not start with a number."""
+    when the value does not start with one number that can be read without guessing: a range
+    ("10-20"), a decimal comma ("0,95") and a power of ten printed with no sign ("2 x 105", where the
+    raised digits are lost) are left as printed."""
     found = PRINTED.match(printed.translate(MINUS))
     if not found:
         return None, None
-    value, power, spread, spread_power = found.groups()
-    scale = 10.0 ** int(power) if power else 1.0
-    number = float(value.replace(",", "")) * scale
-    if spread is None:
-        return number, None
-    return number, float(spread.replace(",", "")) * (10.0 ** int(spread_power) if spread_power else 1.0)
+    value, caret, raised, spread, spread_caret, spread_raised = found.groups()
+
+    def scaled(digits: str, power: str | None) -> float:
+        return float(digits.replace(",", "")) * (10.0 ** int(power) if power else 1.0)
+
+    return scaled(value, caret or raised), scaled(spread, spread_caret or spread_raised) if spread else None
 
 
 def write(schema: Schema, papers: list[Rows], out: Path) -> dict[str, int]:
