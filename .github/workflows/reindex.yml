@@ -1,0 +1,80 @@
+name: Stage indexes
+
+# Writes each version folder's _index.jsonl again from the stage outputs stored in the bucket.
+#
+# A version folder under derived/ can be filled from several machines: a pipeline run on a runner,
+# and a copy of the outputs another machine made. Each kept its own index of what it wrote, and a
+# copied index would replace the bucket's. So a copy brings only the outputs, never an index, and
+# this job then lists what the folder holds: it pulls the outputs of the named stages, runs
+# `pipeline reindex` for each and puts back the index files and nothing else.
+#
+# No model is called and no output is changed. A version folder whose files are gzipped is left
+# alone. Run by hand, after outputs were added to the bucket by anything but a pipeline run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: "Stages to index again, by name, with spaces between"
+        required: true
+        default: "archive extract read cast link records compare"
+      store:
+        description: "Put the new index files in the bucket (off: only count what they would list)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One writer of the index files at a time. The pipeline's own runs write them too.
+concurrency:
+  group: stage-indexes
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  ROOT: ${{ github.workspace }}/.pipeline
+  STAGES: ${{ inputs.stages }}
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  reindex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Index the stored outputs again
+        run: |
+          set -euo pipefail
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          echo "Stage indexes (commit $GITHUB_SHA, store: ${{ inputs.store }}):" >> "$GITHUB_STEP_SUMMARY"
+          for stage in $STAGES; do
+            folder=$(uv run python -c 'import sys; from kb.pipeline.stages import default, resolve; s = default(); print(s[resolve(sys.argv[1], s)].folder)' "$stage")
+            # Envelopes and the indexes as they are now; table files and other sidecars are not needed.
+            aws s3 sync "s3://$R2_BUCKET/derived/$folder/" "$ROOT/derived/$folder/" \
+              --exclude "*" --include "*.json" --include "*.jsonl" --include "*.gz" --exclude "*/_tables.jsonl" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+            before=$(cat "$ROOT/derived/$folder"/*/_index.jsonl 2>/dev/null | wc -l)
+            said=$(uv run pipeline reindex "$stage" --root "$ROOT")
+            echo "$stage ($folder): $before listed before; $said" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "${{ inputs.store }}" = "true" ]; then
+              aws s3 sync "$ROOT/derived/$folder" "s3://$R2_BUCKET/derived/$folder/" \
+                --exclude "*" --include "*/_index.jsonl" \
+                --endpoint-url "$ENDPOINT" --only-show-errors
+            fi
+          done
