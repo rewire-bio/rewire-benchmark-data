@@ -178,8 +178,9 @@ def alone(
     as a configuration of it called "Training". The system's record is the one such values, or the
     values that name the system, were linked to, and only when the store calls it as the paper calls
     the system (`called`: record id to name); else the values are a new system of that name.
-    A table of rows nobody named (bars of a figure with no legend) is left alone: the paper may
-    compare several systems there. So is a table in which some row names a system."""
+    A table of rows nobody named (bars of a figure with no legend, or refused only as "bar 1" to
+    "bar 6") is left alone: the paper may compare several systems there.
+    So is a table in which some row names a system."""
     own = [m for m in cast.members if m.own and not m.variant_of.strip()]
     if not isinstance(links, Links) or len(own) != 1:
         return extraction, links
@@ -218,8 +219,16 @@ def alone(
             return False
         return not d.system or d.system == record_id
 
+    # Refused labels that differ only in a number ("bar 1" to "bar 6") count places, not conditions:
+    # each may stand for a system the figure does not name, so they say nothing of whose values these are.
+    stems: dict[str, set[str]] = {}
+    for label in refused:
+        stems.setdefault(label.rstrip("0123456789"), set()).add(label)
+    counted = {label for stem, group in stems.items() if len(group) > 1 for label in group}
+
     def told(record: Any) -> bool:
-        return refused_label(record) or bool(record_id and decided[record.pred_id].system == record_id)
+        said = {casting.squash(str(x)) for x in [record.system or "", *record.labels] if x} & refused
+        return bool(said - counted) or bool(record_id and decided[record.pred_id].system == record_id)
 
     places: dict[tuple[str, str], list[bool]] = {}
     for record in extraction.records:

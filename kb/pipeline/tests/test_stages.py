@@ -2013,6 +2013,9 @@ def test_a_figure_whose_subjects_are_no_systems_reports_the_papers_one_own_syste
     two = cast.model_copy(update={"members": [*cast.members, cast.members[0].model_copy(update={"name": "Other"})]})
     assert records.alone(held, links(), two)[0] == held and records.alone(held, None, cast) == (held, None)
     assert records.alone(held, links(), cast.model_copy(update={"not_systems": {}}))[0] == held
+    # labels refused as numbered places ("bar 1", "bar 2") say nothing of whose values they are
+    bars = cast.model_copy(update={"not_systems": {"bar 1": "a bar position", "bar 2": "a bar position"}})
+    assert records.alone(held, links(), bars)[0] == held
     # a value left with only a refused name starts no system of that name
     lone = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) for d in read.decisions]})
     assert [f["pred_id"] for f in records.unlisted(held, lone, knowing)[1]] == ["a", "b", "d", "e", "f", "g", "h"]
