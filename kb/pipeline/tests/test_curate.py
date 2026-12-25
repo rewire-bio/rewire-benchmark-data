@@ -46,7 +46,9 @@ def fetched(request: str, folder: Path) -> dict:
     return manifest
 
 
-def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> None:
+def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("PIPELINE_ROWS", "fake:reader")
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     schema_file = tmp_path / "scores.json"
     schema_file.write_text(json.dumps(SCHEMA))
     _, sha = schema_mod.load(schema_file)
@@ -113,11 +115,14 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
     assert "- PMC9: not collected (error). OSError: no network" in report
     # a second run fetches nothing that was fetched before, and asks again for what was not found
     asked: list[str] = []
+    assert "PIPELINE_TABLE_READER" not in curate.os.environ  # no reader that can read a page was named
+    monkeypatch.setenv("PIPELINE_ROWS", "subscription:some-model")
     curate.curate(papers, schema_file, out, run, archive=lambda r, f: asked.append(r) or fetched(r, f))
     assert asked == ["PMC7", "PMC9"]
+    assert curate.os.environ.pop("PIPELINE_TABLE_READER") == "subscription:some-model"  # a PDF's tables are read
 
 
-def test_supplements_the_pipeline_reads_without_a_model_are_handed_on_when_asked(tmp_path: Path) -> None:
+def test_supplements_the_pipeline_reads_are_handed_on_when_asked(tmp_path: Path) -> None:
     def archive(request: str, folder: Path) -> dict:
         folder.mkdir(parents=True)
         names = ["article.xml", "supplement.xlsx", "supplement.pdf", "supplement-2.CSV", "data.zip", "movie.mp4"]
@@ -137,10 +142,10 @@ def test_supplements_the_pipeline_reads_without_a_model_are_handed_on_when_asked
     curate.collect(["PMC1"], tmp_path / "plain", archive)
     assert roles(tmp_path / "plain") == ["0"]
     curate.collect(["PMC1"], tmp_path / "more", archive, supplements=True)
-    assert roles(tmp_path / "more") == ["0", "1", "3"]  # not the PDF, the file over the size cap or the film
+    assert roles(tmp_path / "more") == ["0", "1", "2", "3"]  # not the file over the size cap or the film
     # the files fetched before are looked at again when supplements are asked for later
     curate.collect(["PMC1"], tmp_path / "plain", lambda *a: 1 / 0, supplements=True)
-    assert roles(tmp_path / "plain") == ["0", "1", "3"]
+    assert roles(tmp_path / "plain") == ["0", "1", "2", "3"]
 
 
 def test_a_full_listing_in_a_supplement_is_left_out_of_the_database(tmp_path: Path) -> None:
@@ -259,19 +264,11 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
 
     monkeypatch.setattr(curate, "curate", fake)
     monkeypatch.delenv("PIPELINE_ROWS", raising=False)
-    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     args = ["curate", "--schema", "s.json", "--model", "fake:reader"]
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "a")]) == 0
     assert "the report" in capsys.readouterr().out and cli.os.environ["PIPELINE_ROWS"] == "fake:reader"
-    assert "PIPELINE_TABLE_READER" not in cli.os.environ  # a reader that cannot read a page is not made one
-    monkeypatch.setenv("PIPELINE_ROWS", "subscription:some-model")
-    assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "p")]) == 0
-    assert cli.os.environ["PIPELINE_TABLE_READER"] == "subscription:some-model"  # a PDF's tables are read by default
-    capsys.readouterr()
-    monkeypatch.setenv("PIPELINE_ROWS", "fake:reader")
-    monkeypatch.delenv("PIPELINE_TABLE_READER")
-    assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--supplements"]) == 1
-    assert asked == [False, False, True]
+    assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--no-supplements"]) == 1
+    assert asked == [True, False]
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "c"), "--figures"]) == 0
     assert asked[-1] and cli.os.environ.pop("LLM_PROVIDER") == "subscription"

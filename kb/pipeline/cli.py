@@ -275,8 +275,10 @@ def main(argv: list[str] | None = None) -> int:
     cur.add_argument("--workers", type=int, default=1)
     cur.add_argument(
         "--supplements",
-        action="store_true",
-        help="also read each paper's supplementary spreadsheets, delimited and text files (not its PDFs)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="also read each paper's supplementary files (spreadsheets, delimited and text files, PDFs); "
+        "--no-supplements reads the article alone",
     )
     cur.add_argument(
         "--supplement-rows",
@@ -405,9 +407,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "curate":
         os.environ.setdefault("PIPELINE_ROWS", args.model)
-        reader = os.environ["PIPELINE_ROWS"]
-        if table_reader.priced(reader):  # a PDF's tables are read by the same reader, or a PDF gives none
-            os.environ.setdefault("PIPELINE_TABLE_READER", reader)
         if args.figures:  # the figure reader takes the same sign-in as the reader of tables
             os.environ.setdefault("LLM_PROVIDER", "subscription")
         done = curate.curate(
