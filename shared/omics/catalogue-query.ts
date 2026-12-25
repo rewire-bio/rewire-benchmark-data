@@ -898,6 +898,24 @@ export function createCatalogueQuery(snapshot: CatalogueSnapshot) {
     resultRows: (): readonly ResultRow[] => rows,
     /** The per-record inputs list() filters, prepared once. */
     listEntries: (): readonly ListEntry[] => entries(),
+    /** Whether a link is backed by a reviewed association claim, as used for rollups.
+     * Nothing in this repository calls it: the website does (rewire-bio/rewire-database,
+     * scripts/check-ssr-build.ts and its catalogue index test), which gets this file with each
+     * release. tests/catalogue-query-edges.test.ts holds it here. */
+    association: (
+      recordId: string,
+      relation: string,
+      targetId: string,
+    ): boolean => {
+      const record = byId.get(recordId);
+      return (
+        !!record &&
+        record.links.some(
+          (link) => link.relation === relation && link.target_id === targetId,
+        ) &&
+        verifiedAssociation(record, { relation, target_id: targetId })
+      );
+    },
     release: () => ({
       release_id,
       schema_version: snapshot.schema_version,
