@@ -429,3 +429,9 @@ def test_a_value_with_its_interval_under_it_is_one_cell():
     # a cell printed whole on its line has that one place, whatever brackets stand under it
     rows = [[word("n.s.", 60, 75, 10), word("(0.40)", 78, 100, 10)], [word("(0.40)", 50, 72, 19)]]
     assert pdf.runs("n.s. (0.40)", rows) == [(60, 10, 100, 17)]
+    # one row's value is not joined to the next row's bracket over its own
+    column = [
+        [word("n.s.", 60, 75, 10), word("(0.40)", 78, 100, 10)],
+        [word("n.s.", 60, 75, 19), word("(0.54)", 78, 100, 19)],
+    ]
+    assert pdf.runs("n.s. (0.54)", column) == [(60, 19, 100, 26)]
