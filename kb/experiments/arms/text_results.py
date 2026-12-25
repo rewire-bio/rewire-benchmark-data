@@ -115,13 +115,14 @@ def one_number(results: list[dict]) -> list[dict]:
     for r in results:
         value, unit = (r.get("value") or "").strip(), (r.get("unit") or "").strip()
         bare = value[: -len(unit)].strip() if unit and unit != "%" and value.endswith(unit) else ""
-        if re.search(r"\d$", bare) and not re.search(r"[^\W\d_]", bare):
+        if TWO.match(bare) or (re.search(r"\d$", bare) and not re.search(r"[^\W\d_]", bare)):
             value = bare
         both = TWO.match(value)
         if not both:
             out.append({**r, "value": value})
             continue
-        parts = {k: JOINED.match(r.get(k) or "") for k in ("system", "metric", "dataset")}
+        # a list ("CLARK, Kraken and Kaiju") is one label of both numbers, not a pair
+        parts = {k: JOINED.match(x) for k in ("system", "metric", "dataset") if "," not in (x := r.get(k) or "")}
         for at, number in enumerate(both.groups()):
             own = {k: m.group(at + 1).strip() for k, m in parts.items() if m}
             out.append({**r, **own, "value": number.strip()})
