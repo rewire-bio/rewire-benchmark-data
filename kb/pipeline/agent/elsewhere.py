@@ -29,6 +29,11 @@ ENV = "PIPELINE_ELSEWHERE"
 TOOL = "seen_elsewhere"
 SHOWN = 4  # readings shown per name, most papers first
 FOUND = 50  # names asked of one search
+TOLD = 40  # labels whose readings elsewhere are handed over with the labels
+HEADING = (
+    "What other papers' readings made of some of these labels (evidence, not a ruling: this paper's own words "
+    "decide, and another paper's reading can be wrong):"
+)
 PROMPT = (
     "\n\nOther papers have been read before this one. seen_elsewhere(name) says what their readings made of a "
     "name: listed as a system, refused as one and why, listed as data, or written as a record. "
@@ -95,6 +100,20 @@ class Seen:
             why = self.why(min(papers[what]), name) if what == TAKEN["cast", REFUSED] else ""
             lines.append(f"{what} in {n} other paper{'s' if n > 1 else ''}" + (f": {why}" if why else ""))
         return lines or [f"No other paper's reading holds {name!r}."]
+
+
+def told(seen: Seen, but: str, labels: list[str]) -> list[str]:
+    """What other papers made of the labels a session is given, as lines to hand over with them: the
+    sessions seldom ask for themselves (0 calls in 16 sessions when the tool was only offered). Only
+    the labels another paper's reading holds, at most `TOLD` of them, in the order given."""
+    lines = []
+    for label in labels:
+        found = seen.look(label, but)
+        if not found[0].startswith("No other paper"):
+            lines.append(f"- {label}: " + "; ".join(found))
+        if len(lines) == TOLD:
+            break
+    return [HEADING, *lines] if lines else []
 
 
 @cache

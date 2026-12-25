@@ -354,6 +354,12 @@ def test_a_name_can_be_looked_up_in_other_papers_readings(ctx, tmp_path, monkeyp
     assert seen.look(" - ", but="p9") == ["No other paper's reading holds ' - '."]
     assert elsewhere.taken("link", "named system") and elsewhere.taken("link", "system record") == ""
     assert elsewhere.taken("records", "model") == "written as a model record"
+    assert elsewhere.told(seen, "p9", ["Nothing", "ESM-2", "Davis", "KIBA"])[:2] == [
+        elsewhere.HEADING,
+        "- ESM-2: listed as a system in 2 other papers; "
+        "refused as a system in 1 other paper: an embedding input, unscored",
+    ]
+    assert elsewhere.told(seen, "p9", ["Nothing"]) == [] and len(elsewhere.told(seen, "p9", ["Davis"] * 99)) == 41
     first = seen.key()
     put("p4", "cast", Cast(work_id="p4"))
     assert first != elsewhere.Seen(api.operations(serve.Derived(held, text=False), api.Archive(None))).key()
@@ -369,6 +375,10 @@ def test_a_name_can_be_looked_up_in_other_papers_readings(ctx, tmp_path, monkeyp
     space = types.SimpleNamespace(key=lambda: "k")
     plain, looked = casting.task("T", ["A"], space, True), casting.task("T", ["A"], space, True, (seen, "p9"))
     assert elsewhere.TOOL not in [t.name for t in plain.tools] and "elsewhere" not in plain.extra
+    assert plain.prompt == "Paper: T\n\nA" and looked.prompt == plain.prompt  # nothing held on "A": nothing handed over
+    assert casting.task("T", ["KIBA"], space, True, (seen, "p9")).prompt.endswith(
+        elsewhere.HEADING + "\n- KIBA: listed as data (dataset) in 1 other paper"
+    )
     assert elsewhere.TOOL in [t.name for t in looked.tools] and looked.extra["elsewhere"] == seen.key()
     assert looked.system.endswith(elsewhere.PROMPT) and plain.system + elsewhere.PROMPT == looked.system
 

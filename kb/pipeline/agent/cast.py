@@ -214,7 +214,7 @@ def task(
         reading.append(elsewhere.lookup(*seen, transcript))
     return Task(
         PROMPT.read_text() + (SEEDED if seeded else HINTED) + (elsewhere.PROMPT if seen else ""),
-        "\n".join([f"Paper: {title}", "", *labels]),
+        "\n".join([f"Paper: {title}", "", *labels, *(["", *elsewhere.told(*seen, labels)] if seen else [])]).rstrip(),
         [*reading, member, *([removed] if seeded else [])],
         answers,
         {"workspace": space.key(), **({"elsewhere": seen[0].key()} if seen else {})},
