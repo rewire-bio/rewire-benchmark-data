@@ -13,6 +13,7 @@ class FakeStore:
         self.records = {
             "m-bert": {"id": "m-bert"},
             "m-wrong": {"id": "m-wrong"},
+            "m-fam": {"id": "m-fam", "name": "Own"},
             "m-own": {"id": "m-own", "name": "Own-Net", "attributes": {"reported_name": "ON 2"}},
         }
         self.results = [
@@ -142,6 +143,8 @@ def test_a_cell_counts_only_when_every_stage_got_it_right():
         "all_cells": 3,
         "all_extracted": 2,
         "all_recorded": 2,
+        "printed_twice": 0,
+        "set_aside": 0,
     }
     not_ready = trace(ok=lambda v, r: {"ready": 0, "lacking": {"unit": 1, "origin": 0}})
     assert not_ready["ready"] == 0 and not_ready["linked"] == 1
@@ -186,6 +189,10 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
         return RecordBatch(work_id="w", records=[ev, *extra, BATCH.records[2]])
 
     assert trace(batch("c-new", [new_system("c-new")]), truths=truths)["linked"] == 1
+    # under a record the store already holds, the new system's own name must say what it is
+    # and the store's name for the new system holds the family's ("Own-Net" under "Own")
+    assert trace(batch("c-new", [new_system("c-new", "m-fam")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", "m-fam", "- hit labels")]), truths=truths)["linked"] == 0
     assert trace(batch("c-new", [new_system("c-new", "m-bert")]), truths=truths)["linked"] == 0
     made_parent = [new_system("c-new", "m-made"), new_system("m-made")]
     assert trace(batch("c-new", made_parent), truths=truths)["linked"] == 1
@@ -270,3 +277,79 @@ def test_a_cell_the_gold_leaves_unresolved_is_not_scored():
     rows = [{"cell_id": "a", "category": "result"}, {"cell_id": "b", "category": "result", "unresolved": True},
             {"cell_id": "c", "category": "no such category"}]  # fmt: skip
     assert [r["cell_id"] for r in e2e.primary(rows)] == ["a"]
+
+
+def test_the_system_the_gold_prints_counts_where_the_store_names_the_cell_otherwise(monkeypatch):
+    gold = [{**GOLD[0], "semantic": {"system_printed": "RF"}}, *GOLD[1:]]
+    ev = {"id": "ev1", "kind": "evaluation", "name": "e", "status": "needs_review"}
+    ev["links"] = [{"relation": "system", "target_id": "c-rf"}]
+
+    def linked(name, truths=TRUTHS, rows=gold):
+        records = [ev, new_system("c-rf", name=name), BATCH.records[2]]
+        batch = RecordBatch(work_id="w", records=records)
+        return e2e.trace_paper(make_work(), EXTRACTION, batch, rows, items(), FakeStore(), ready, {}, truths)["linked"]
+
+    assert linked("RF") == 1 and linked("rf") == 1 and linked("RF + DNN") == 0
+    # where the store's own record goes by the printed name, only that record is right
+    own = {"a": {"system": "m-own", "status": "existing", **AUC}}
+    assert linked("Own Net", own, [{**GOLD[0], "semantic": {"system_printed": "Own Net"}}, *GOLD[1:]]) == 0
+    monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
+    assert linked("RF") == 0
+
+
+def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypatch):
+    said = {"system_printed": "BERT", "dataset_printed": "test", "metric_concept": "auc"}
+    twin = {**GOLD[0], "cell_id": "a2", "item": "f1", "kind": "figure", "semantic": said}
+    gold = [{**GOLD[0], "semantic": said}, twin, *GOLD[1:]]
+    truths = {**TRUTHS, "a2": TRUTHS["a"]}
+
+    def counts(rows):
+        return e2e.trace_paper(make_work(), EXTRACTION, BATCH, rows, items(), FakeStore(), ready, {}, truths)
+
+    once = counts(gold)
+    assert once["printed_twice"] == 1 and once["cells"] == 2 and once["all_cells"] == 3
+    assert once["extracted"] == 2 and once["ready"] == 1  # the copy that got furthest is the one kept
+    # two tables that print it are two measurements, and a cell with no system printed is no twin
+    assert counts([gold[0], {**twin, "kind": "markup_table"}, *GOLD[1:]])["printed_twice"] == 0
+    assert counts([gold[0], {**twin, "kind": None, "locator": {"kind": "figure"}}, *GOLD[1:]])["printed_twice"] == 1
+    assert counts([GOLD[0], {**twin, "semantic": {}}, *GOLD[1:]])["printed_twice"] == 0
+    monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
+    every = counts(gold)
+    assert every["printed_twice"] == 0 and every["cells"] == 3 and every["extracted"] == 2
+
+
+def test_the_measure_the_gold_prints_counts_and_a_result_not_compared_by_design_is_set_aside(monkeypatch):
+    # the store says the cell is a recall; the paper and the gold print accuracy, and so did the run
+    truths = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "recall"}}
+    records = [r.model_dump() for r in BATCH.records]
+    records[2] = {**records[2], "attributes": {**records[2]["attributes"], "metric": "accuracy"}}
+    batch = RecordBatch(work_id="w", records=records)
+    printed = [{**GOLD[0], "semantic": {"metric_printed": "Acc."}}, *GOLD[1:]]
+    named = [{**GOLD[0], "semantic": {"metric_concept": "accuracy"}}, *GOLD[1:]]
+    vocabulary = {"Acc.": {"accuracy"}, "F1": {"f1-score"}}.get
+
+    def metric(rows, concept=None):
+        counts = e2e.trace_paper(make_work(), EXTRACTION, batch, rows, items(), FakeStore(), ready, {}, truths, concept)
+        return counts["metric"]
+
+    assert metric(GOLD) == 0 and metric(printed) == 0  # no measure printed; no vocabulary to read it with
+    assert metric(printed, vocabulary) == 1 and metric(named) == 1
+    assert metric([{**GOLD[0], "semantic": {"metric_printed": "F1"}}, *GOLD[1:]], vocabulary) == 0
+    # a result right up to the last step and lacking nothing is not compared by design
+    aside = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
+    assert (aside["set_aside"], aside["cells"], aside["metric"], aside["ready"]) == (1, 1, 0, 0)
+    assert "ready" not in aside["losses"]
+    monkeypatch.setenv("PIPELINE_SCORE_STORE_MEASURE", "1")
+    assert metric(printed, vocabulary) == 0
+    before = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
+    assert (before["set_aside"], before["cells"], before["metric"], before["ready"]) == (0, 2, 1, 0)
+
+
+def test_the_measures_a_printed_name_holds_are_read_with_the_vocabulary():
+    w = legacy.file("intake/records.py", "kb_intake_records")
+    vocab = w.Vocab()
+    assert e2e.measures(vocab, "accurracy") == {"accuracy"}  # the sheet's own misspelling
+    assert e2e.measures(vocab, "Accuracy at | 50% Pairs") == {"accuracy"}
+    assert "pearson-correlation" in e2e.measures(vocab, "Pearson Correlations of tumor-only vs tumor-normal estimates")
+    assert e2e.measures(vocab, "F1 scores") == {"f1-score"} and e2e.measures(vocab, "L2 AUROC") == {"auroc"}
+    assert e2e.measures(vocab, "unreported") == set() and e2e.measures(vocab, "Epitope Recovery Records (%)") == set()

@@ -1564,7 +1564,13 @@ def test_read_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
     assert records.RecordsStage().settings()["table_reading"] == "local:glm-4.7-flash"
     for applies in (records.RecordsStage(), link.LinkStage()):
         assert {"readings.py", "blocks.py"} <= {f.name for f in applies.code_files()}
-    assert {f.name for f in stage.code_files()} >= {"blocks.py", "blocks.md", "readings.py", "link_metric.py"}
+    assert {f.name for f in stage.code_files()} >= {
+        "blocks.py",
+        "blocks.md",
+        "readings.py",
+        "link_metric.py",
+        "headings.py",
+    }
     script = [
         ("table", {"reports_results": True, "what": "accuracy of callers"}),
         (

@@ -120,7 +120,7 @@ def store_index(structured: Structured, ctx: Context) -> Index:
     folder.mkdir(parents=True, exist_ok=True)
     made = Path(tempfile.mkdtemp(dir=folder))
     MADE.folders = [*getattr(MADE, "folders", []), made]
-    return Index.of(structured.document, made)
+    return Index.of(headings.continued(structured.document), made)
 
 
 def cleared() -> None:
@@ -352,7 +352,7 @@ class LinkStage(Stage):
         # step one read for a value's labels, the one read for the subject label is taken first.
         reading = inputs.get("read")
         told = (
-            readings.applied(extraction, reading, structured.document)[0].records
+            readings.applied(extraction, reading, headings.continued(structured.document))[0].records
             if isinstance(reading, Reading)
             else []
         )
@@ -481,7 +481,7 @@ class LinkStage(Stage):
         structured = inputs.get("structure")
         if isinstance(structured, Structured):
             # a row printed under the row it varies gets that row's name (kb/pipeline/headings.py)
-            extraction = headings.told_apart(extraction, structured.document)
+            extraction = headings.told_apart(extraction, headings.continued(structured.document))
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher_name = self.settings()["matcher"]
         paper = store_paper(work, cat)

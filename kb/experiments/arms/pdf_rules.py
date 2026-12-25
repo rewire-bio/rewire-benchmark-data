@@ -18,9 +18,9 @@ DEFAULTS = {"x_tolerance": 1.0, "pages": "all", "header_lines": 5, "column_slack
             "spanning_headers": True, "table_headers": True}
 
 # One printed number, spaces taken out: a sign, digits, a percent sign, then any spread, counts or
-# interval behind it ("±0.02", "/833", "(36%–43%)", "[0.97–1.00]"), and a footnote mark at the
+# interval behind it ("±0.02", "(±0.003)", "/833", "(36%–43%)", "[0.97–1.00]"), and a footnote mark at the
 # end or straight after the percent sign ("16%b(13%–20%)"). An interval joins its ends with any dash.
-NUMERIC = re.compile(r"^[\(\[]?[-−+±]?\d[\d,]*(\.\d+)?%?[a-z]?([±/(\[][-−–—+\d.,%]+[)\]]?)*[)\]]?[*†‡§¶#a-z]?$")
+NUMERIC = re.compile(r"^[\(\[]?[-−+±]?\d[\d,]*(\.\d+)?%?[a-z]?([±/(\[][-−–—+±\d.,%]+[)\]]?)*[)\]]?[*†‡§¶#a-z]?$")
 CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?Table\s*S?\d+", re.I)
 
 

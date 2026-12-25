@@ -344,6 +344,10 @@ def _local(tag) -> str:
     return tag.split("}", 1)[-1].lower() if isinstance(tag, str) else ""
 
 
+# A formula in markup holds what is printed and, beside it, the source it was typeset from.
+SOURCE_OF_FORMULA = ("annotation", "annotation-xml")
+
+
 def _cell_text(el) -> tuple[str, str | None]:
     """Text of a table cell, with superscripts as ^{...}, and trailing footnote markers split.
 
@@ -368,6 +372,8 @@ def _cell_text(el) -> tuple[str, str | None]:
                 parts.append(("text", "_{" + t + "}"))
         elif name in ("br",):
             parts.append(("text", " "))
+        elif name in SOURCE_OF_FORMULA:
+            pass  # the formula's TeX beside its printed form: "±" would read "±\pm"
         else:
             if node.text:
                 parts.append(("text", node.text))

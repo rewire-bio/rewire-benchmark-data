@@ -237,3 +237,13 @@ def test_the_command_writes_the_prepass_and_the_grid(tmp_path, monkeypatch, caps
     assert prepass["paper_key"] == "10.0000/cli"
     assert len((out / "grid.jsonl").read_text().splitlines()) > 0
     assert "floor items" in capsys.readouterr().out
+
+
+def test_a_formula_in_a_markup_cell_is_read_without_its_source():
+    from lxml import etree
+
+    cell = etree.fromstring(
+        "<td>0.52<math><semantics><mo>±</mo><annotation encoding='application/x-tex'>\\pm</annotation>"
+        "</semantics></math>0.03</td>"
+    )
+    assert grid._cell_text(cell)[0] == "0.52±0.03"
