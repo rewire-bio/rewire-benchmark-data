@@ -197,20 +197,35 @@ def typed(file: dict, read_object) -> dict:
 TABLE_WRAP = re.compile(rb"<table-wrap[\s>].*?</table-wrap>", re.S)
 
 
-def pictured_tables(raw: bytes) -> bool:
-    """Whether an article's markup holds a table as a picture: a table-wrap with no row in it. The
-    table's numbers are then nowhere in the markup, only on the PDF's page."""
-    return any(b"<tr" not in wrap for wrap in TABLE_WRAP.findall(raw))
+LABEL = re.compile(rb"<label[^>]*>(.*?)</label>", re.S)
+
+
+def pictured_tables(raw: bytes) -> list[str]:
+    """The labels ("Table 2") of the tables an article's markup holds as pictures: a table-wrap with
+    no row in it. Such a table's numbers are nowhere in the markup, only on the PDF's page. A
+    pictured table with no label is listed as ""."""
+    found = []
+    for wrap in TABLE_WRAP.findall(raw):
+        if b"<tr" not in wrap:
+            label = LABEL.search(wrap)
+            name = re.sub(r"\s+", " ", re.sub(rb"<[^>]+>", b"", label.group(1)).decode("utf-8", "replace")).strip() if label else ""
+            found.append(f"Table {name}" if re.fullmatch(r"S?\d+\.?", name) else name)  # a table's label can be its number alone
+    return found
 
 
 def with_table_pages(files: list[dict], read_object) -> list[dict]:
-    """The PDF kept beside markup for its figures is also read for its tables where the markup
-    holds a table as a picture."""
+    """The PDF kept beside markup for its figures is also read for the tables the markup holds as
+    pictures, and for those alone: the tables the markup holds with their rows are read there, and
+    read again from the PDF they would be written twice. `tables` names them by label; where one
+    cannot be told by its label, every table of the PDF is read."""
     kept = [f for f in files if f.get("role") == pipeline.pages.FIGURES_ONLY]
     markup = [f for f in files if f.get("role") == "main article" and f["path"].endswith(".xml")]
-    if not kept or not any(pictured_tables(read_object(f["sha256"])) for f in markup):
+    pictured = [label for f in markup for label in pictured_tables(read_object(f["sha256"]))] if kept else []
+    if not pictured:
         return files
-    return [{**f, "role": pipeline.pages.FIGURES_AND_TABLES} if f in kept else f for f in files]
+    told = all(pipeline.pages.table_name(label) for label in pictured)
+    read = {"role": pipeline.pages.FIGURES_AND_TABLES, **({"tables": sorted(set(pictured))} if told else {})}
+    return [{**f, **read} if f in kept else f for f in files]
 
 
 def own_repositories(work: dict) -> list[tuple[str, str | None]]:
@@ -246,6 +261,11 @@ def repository_files(work: dict, get) -> tuple[list[dict], list[dict], dict[str,
     return entries, read, blobs
 
 
+# A sheet is read up to this many cells, the size at which the structure stage cuts a table too
+# (kb/pipeline/structure/read.py, MAX_TABLE_CELLS): values past it would have no address to cite.
+MAX_SHEET_CELLS = 20_000
+
+
 def extract(work: dict, workdir: Path, session, read_object=sources.release_object, get=None) -> dict | None:
     """Returns the extraction document, or None when a file of the paper is not in the object cache.
     With `get` (a GET by URL returning bytes or None), result files of the paper's own code
@@ -263,7 +283,7 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     folder = workdir / slug(work["work_id"])
     key = work["work_id"].split(":", 1)[1]
     sources.build_folder(folder, {"doi": key, "files": files}, read_object)
-    summary, rows = grid.run(folder, key)
+    summary, rows = grid.run(folder, key, MAX_SHEET_CELLS)
     prepass = folder.parent / (folder.name + ".prepass")
     prepass.mkdir(parents=True, exist_ok=True)
     (prepass / "prepass.json").write_text(json.dumps(summary, ensure_ascii=False))

@@ -14,7 +14,8 @@ name: Corpus passes
 # continues an earlier one; `again` runs every paper at the current version of each stage, which
 # builds corpus and passes from nothing.
 #
-# It stores derived/structure/<version>/, derived/mentions/<version>/, the run report and
+# It stores derived/structure/<version>/, derived/mentions/<version>/, the passage vectors under
+# derived/embeddings/<version>/ (stage embed, when an embedder is named), the run report and
 # derived/entities/<run>/, all in the private bucket: the structure outputs hold the papers' text.
 #
 # The papers are split over six jobs that run at once (about a minute a paper on a runner's CPU),
@@ -49,6 +50,11 @@ on:
         required: false
         type: string
         default: "gliner:urchade/gliner_medium-v2.1"
+      embedder:
+        description: "Passage embedder as fastembed:<model id>; empty for no vectors"
+        required: false
+        type: string
+        default: "fastembed:BAAI/bge-small-en-v1.5"
   repository_dispatch:
     types: [pipeline-run]
 
@@ -77,6 +83,7 @@ env:
   AGAIN: ${{ inputs.again && 'yes' || '' }}
   # A dispatched run has no inputs: it uses the tagger a run by hand offers first.
   PIPELINE_TAGGER: ${{ github.event_name == 'repository_dispatch' && 'gliner:urchade/gliner_medium-v2.1' || inputs.tagger }}
+  PIPELINE_EMBEDDER: ${{ github.event_name == 'repository_dispatch' && 'fastembed:BAAI/bge-small-en-v1.5' || inputs.embedder }}
   PIPELINE_TABLE_READER: ""  # PDF tables are not read: reading them is paid
   ROOT: ${{ github.workspace }}/.pipeline
   PYTHONUNBUFFERED: "1"
@@ -99,6 +106,7 @@ jobs:
         run: |
           [[ "$LIMIT" =~ ^[0-9]{1,4}$ ]] || { echo "::error::limit must be 0 to 9999"; exit 1; }
           [[ "$PIPELINE_TAGGER" =~ ^(gliner:[A-Za-z0-9._/-]+)?$ ]] || { echo "::error::tagger must be gliner:<model id> or empty"; exit 1; }
+          [[ "$PIPELINE_EMBEDDER" =~ ^(fastembed:[A-Za-z0-9._/-]+)?$ ]] || { echo "::error::embedder must be fastembed:<model id> or empty"; exit 1; }
           for p in $PAPERS; do
             [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
           done
@@ -117,6 +125,9 @@ jobs:
         # Not a project dependency: only this job needs it. --no-sync below keeps it installed.
         # sentencepiece, protobuf and tiktoken: the model's tokenizer file needs them to load.
         run: uv pip install --torch-backend cpu gliner==0.2.31 sentencepiece protobuf tiktoken
+      - name: Install the embedder
+        if: env.PIPELINE_EMBEDDER != ''
+        run: uv pip install fastembed==0.10.0
       - name: Pull the bucket index, the stored outputs and the files of the papers still to do
         run: |
           mkdir -p "$ROOT/index" "$ROOT/objects"
@@ -126,6 +137,11 @@ jobs:
           uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
           echo "STRUCTURE=derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")" >> "$GITHUB_ENV"
           echo "MENTIONS=derived/mentions/$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")" >> "$GITHUB_ENV"
+          EMBEDDINGS="derived/embeddings/$(uv run --no-sync pipeline --passes stages | awk '$1 == "embed" {print $2}')"
+          echo "EMBEDDINGS=$EMBEDDINGS" >> "$GITHUB_ENV"
+          # The envelopes of the stored vectors only: they say which papers have them.
+          aws s3 sync "s3://$R2_BUCKET/$EMBEDDINGS/" "$ROOT/$EMBEDDINGS/" --exclude "*" --include "*.json" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
           # The corpus at the current version, which the runner reuses, and every version's mentions.
           aws s3 sync "s3://$R2_BUCKET/derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")/" \
             "$ROOT/derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")/" --endpoint-url "$ENDPOINT" --only-show-errors
@@ -142,8 +158,14 @@ jobs:
           [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && corpus="" && passes=""
           { echo "CHOICE=$CHOICE --root $ROOT"; echo "CORPUS=$corpus"; echo "PASSES=$passes"; } >> "$GITHUB_ENV"
           # shellcheck disable=SC2086
+          vectors="--without embed"
+          [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && vectors=""
+          echo "VECTORS=$vectors" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
           { uv run --no-sync pipeline sources $CHOICE --root "$ROOT" $corpus --keys
-            uv run --no-sync pipeline sources $CHOICE --root "$ROOT" $passes --keys; } | sort -u > "$RUNNER_TEMP/keys.txt"
+            uv run --no-sync pipeline sources $CHOICE --root "$ROOT" $passes --keys
+            [ -z "$PIPELINE_EMBEDDER" ] || uv run --no-sync pipeline --passes sources $CHOICE --root "$ROOT" $vectors --keys
+          } | sort -u > "$RUNNER_TEMP/keys.txt"
           echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
           while read -r sha key; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
@@ -158,9 +180,9 @@ jobs:
           # Outputs go to the bucket every five minutes, so a runner that is lost loses little.
           ( while sleep 300; do
               free -m | awk 'NR == 2 {print "memory used " $3 " MB of " $2}'
-              for folder in "$STRUCTURE" "$MENTIONS"; do
+              for folder in "$STRUCTURE" "$MENTIONS" "$EMBEDDINGS"; do
                 [ -d "$ROOT/$folder" ] || continue
-                aws s3 sync "$ROOT/$folder/" "s3://$R2_BUCKET/$folder/" --exclude "*" --include "*.json" \
+                aws s3 sync "$ROOT/$folder/" "s3://$R2_BUCKET/$folder/" --exclude "*" --include "*.json" --include "*.npy" \
                   --endpoint-url "$ENDPOINT" --only-show-errors || true
               done
             done ) &
@@ -173,18 +195,26 @@ jobs:
           # shellcheck disable=SC2086
           uv run --no-sync pipeline run $CHOICE $PASSES --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 1 \
             --summary "$RUNNER_TEMP/summary.md"
+          # The vectors, for every paper that lacks them. A file beside an envelope is written first,
+          # so an envelope in the bucket has its file there too or on the way.
+          # From embed on: the stages before it are reused as stored, mentions of an older version too.
+          if [ -n "$PIPELINE_EMBEDDER" ]; then
+            # shellcheck disable=SC2086
+            uv run --no-sync pipeline --passes run $CHOICE $VECTORS --objects "$ROOT/objects" --from embed --to embed --cap-usd 0 --workers 1 \
+              --summary "$RUNNER_TEMP/vectors.md"
+          fi
       - name: Report
         if: always()
         run: |
-          cat "$RUNNER_TEMP/corpus.md" "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          cat "$RUNNER_TEMP/corpus.md" "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/vectors.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - name: Store the corpus, the mentions and the run report in the bucket
         if: always()
         run: |
           # The index of a stage folder is not sent: each job has only its own part of it, and the
           # count job writes the whole one.
-          for name in structure mentions runs; do
+          for name in structure mentions embeddings runs; do
             [ -d "$ROOT/derived/$name" ] || continue
-            aws s3 sync "$ROOT/derived/$name" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
+            aws s3 sync "$ROOT/derived/$name" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.npy" --include "*.json" --include "*.jsonl" \
               --exclude "*/_index.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors
           done
 
@@ -219,6 +249,17 @@ jobs:
           { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           aws s3 sync "$ROOT/derived/entities" "s3://$R2_BUCKET/derived/entities/" --exclude "*" --include "*.json" --include "*.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
+      - name: Write the whole-corpus passes
+        run: |
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          # Each pass is written whole under the hash of its inputs and never changed in place.
+          uv run pipeline corpus names --root "$ROOT" | tee "$RUNNER_TEMP/names.json"
+          uv run pipeline corpus groups --root "$ROOT" | tee "$RUNNER_TEMP/groups.json"
+          { echo "Name groups (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/groups.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          for pass in names groups; do
+            aws s3 sync "$ROOT/derived/corpus/$pass" "s3://$R2_BUCKET/derived/corpus/$pass/" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          done
       - name: Keep the count
         uses: actions/upload-artifact@v4
         with:

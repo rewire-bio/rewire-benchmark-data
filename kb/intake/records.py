@@ -68,8 +68,17 @@ def short(*parts: str) -> str:
     return hashlib.sha256("\u0000".join(parts).encode()).hexdigest()[:12]
 
 
+# A count printed with its total ("3/5" tasks solved, "328/833" cases): the count is the value.
+# Two decimals with a slash ("0.71/0.65") are two values, and a first number above the second
+# ("5/3") is a ratio: neither parses.
+OF_A_TOTAL = re.compile(r"^(\d+)\s*/\s*(\d+)$")
+
+
 def numeric(printed: str) -> tuple[str | None, bool]:
     """The decimal string of a printed value, and whether it is printed as a percentage."""
+    part = OF_A_TOTAL.match(printed.strip())
+    if part and int(part.group(1)) <= int(part.group(2)):
+        return str(int(part.group(1))), False
     # a sign set apart from its number ("− 0.002 ± 0.016"), as a typeset table prints it
     m = NUMBER.match(re.sub(r"^([-+\u2212])\s+(?=[\d.])", r"\1", printed.strip()))
     if not m:
@@ -592,6 +601,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
               "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "same_labels_other_panel": 0, "duplicate_other_value": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0, "dataset_from_the_papers_list": 0, "dataset_list_disagrees": 0}
     seen: dict[tuple, str] = {}  # the value first written under each (evaluation, metric, qualifier)
+    first: dict[tuple, str] = {}  # ... and the result it was written as
     # What became of each value, for a person reading a run: written (as which result, with the metric
     # and the system label and which rule gave each) or dropped, and why.
     fates: list[dict] = []
@@ -880,8 +890,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["duplicate"] += 1
             differs = seen[key] != str(pred.get("value") or "").strip()
             counts["duplicate_other_value"] += differs
+            # the same value read a second time is recorded by the result that stands for it
             fate(pred, "duplicate", **chose, evaluation=eval_id, of="same evaluation, metric and qualifier",
-                 **({"other_value": seen[key]} if differs else {}))
+                 **({"other_value": seen[key]} if differs else {"result": first[key]} if key in first else {}))
             continue
         seen[key] = str(pred.get("value") or "").strip()
         place = locate(pred)
@@ -892,8 +903,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             place["address"] = pred["printed_at"]  # the exact place in the archived file; not part of the id either
         if res_id in out:
             counts["duplicate"] += 1
-            fate(pred, "duplicate", **chose, evaluation=eval_id, of=res_id)
+            fate(pred, "duplicate", **chose, evaluation=eval_id, of=res_id, result=res_id)
             continue
+        first[key] = res_id
         put({"id": res_id, "kind": "result", "name": f"{label}: {metric} on {name}"[:500],
              "description": f"Extracted value {printed} for {metric}.",
              "status": "needs_review", "facets": {}, "source_ids": [source_id],

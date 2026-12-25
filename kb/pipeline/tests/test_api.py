@@ -163,6 +163,8 @@ def test_a_call_over_http_is_checked_and_typed(root, index):
     assert api.answer(found, "archive_works", {"year": "2024", "code": "false", "limit": "1"})[1]["total"] == 1
     assert api.answer(found, "archive_works", {"code": "1"})[1]["total"] == 1
     assert api.answer(found, "archive_overview", {})[1]["works"] == 2
+    # a name no paper prints is an empty answer, not a caller's mistake
+    assert api.answer(found, "same_as", {"name": "Nobody", "kind": "method"}) == (200, {"name": "Nobody", "same": []})
     status, body = api.answer(found, "nope", {})
     assert status == 404 and "archive_work" in body["operations"]
     wrong = (

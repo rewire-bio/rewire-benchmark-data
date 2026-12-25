@@ -3,12 +3,14 @@ name: Table files
 # Builds the table files beside each stored stage output (docs/spec/archive-and-data.md, section
 # 8.1.2, rules P16 to P18): for every envelope under derived/ of the stages that hold extracted
 # data, small Parquet files with its rows, listed in _tables.jsonl, and the whole-corpus pass
-# `current` that says which version of each work and stage to read.
+# `current` that says which version of each work and stage to read, and the pass `tables`, one file
+# for each table with every paper's rows.
 #
 # It pulls the stored outputs of those stages from the bucket, builds what is missing, makes the
 # rows again and compares (the check of rule P18), and times a few questions asked of every
 # paper's files at once, on the runner's disk. With `store` it puts the table files, the lists and
-# `current` in the bucket and then times the same questions read straight from the bucket.
+# both passes in the bucket and then times the same questions read straight from the bucket, from
+# the one file of each table.
 #
 # The source store and the vectors are not pulled and have no tables here: nothing this job
 # reads or writes holds a paper's text. No model is called. Run by hand.
@@ -70,6 +72,15 @@ jobs:
           done
           aws s3 sync "s3://$R2_BUCKET/derived/corpus/current/" "$ROOT/derived/corpus/current/" \
             --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+          # The one file of each table, as last made: kept when what is current has not changed.
+          aws s3 cp "s3://$R2_BUCKET/derived/corpus/tables/current.json" "$ROOT/derived/corpus/tables/current.json" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors || true
+          if [ -f "$ROOT/derived/corpus/tables/current.json" ]; then
+            made=$(python3 -c 'import json,sys; at=json.load(open(sys.argv[1])); print(at["version"] + "/" + at["input_hash"])' "$ROOT/derived/corpus/tables/current.json")
+            [[ "$made" =~ ^[0-9a-f]+/[0-9a-f]+$ ]] || { echo "::error::unexpected pointer"; exit 1; }
+            aws s3 sync "s3://$R2_BUCKET/derived/corpus/tables/$made/" "$ROOT/derived/corpus/tables/$made/" \
+              --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+          fi
           find "$ROOT/derived" -name '*.json' | wc -l | xargs echo "stored outputs pulled:"
           du -sh "$ROOT/derived" | cut -f1 | xargs echo "size on disk:"
       - name: Build the table files
@@ -77,8 +88,9 @@ jobs:
           start=$(date +%s)
           uv run --no-sync pipeline tables --root "$ROOT" ${{ inputs.again && '--again' || '' }} | tee "$RUNNER_TEMP/built.json"
           echo "built in $(( $(date +%s) - start )) s"
-          find "$ROOT/derived" -name '*.parquet' | wc -l | xargs echo "table files:"
-          find "$ROOT/derived" -name '*.parquet' -print0 | du -ch --files0-from=- | tail -1 | cut -f1 | xargs echo "their size:"
+          find "$ROOT/derived" -name '*.parquet' -not -path '*/corpus/*' | wc -l | xargs echo "table files:"
+          find "$ROOT/derived" -name '*.parquet' -not -path '*/corpus/*' -print0 | du -ch --files0-from=- | tail -1 | cut -f1 | xargs echo "their size:"
+          du -sh "$ROOT/derived/corpus/tables" | cut -f1 | xargs echo "one file for each table, together:"
       - name: Make the rows again and compare (rule P18)
         run: uv run --no-sync pipeline tables --root "$ROOT" --check | tail -20
       - name: Time questions asked of every paper's files, on this disk
@@ -116,9 +128,13 @@ jobs:
           done
           aws s3 sync "$ROOT/derived/corpus/current/" "s3://$R2_BUCKET/derived/corpus/current/" \
             --exclude 'current.json' --endpoint-url "$ENDPOINT" --only-show-errors
-          # the pointer last: a reader follows it only to an output that is whole
-          aws s3 cp "$ROOT/derived/corpus/current/current.json" "s3://$R2_BUCKET/derived/corpus/current/current.json" \
-            --endpoint-url "$ENDPOINT" --only-show-errors
+          aws s3 sync "$ROOT/derived/corpus/tables/" "s3://$R2_BUCKET/derived/corpus/tables/" \
+            --exclude 'current.json' --endpoint-url "$ENDPOINT" --only-show-errors
+          # the pointers last: a reader follows one only to an output that is whole
+          for pass in current tables; do
+            aws s3 cp "$ROOT/derived/corpus/$pass/current.json" "s3://$R2_BUCKET/derived/corpus/$pass/current.json" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          done
       - name: Time the same questions read straight from the bucket
         if: inputs.store
         run: |
@@ -136,24 +152,21 @@ jobs:
               "create secret (type r2, key_id ?, secret ?, account_id ?)",
               [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["R2_ACCOUNT_ID"]],
           )
-          at = json.loads((root / "derived/corpus/current/current.json").read_text())
-          current = f"r2://{bucket}/derived/corpus/current/{at['version']}/{at['input_hash']}/current.parquet"
+          at = json.loads((root / "derived/corpus/tables/current.json").read_text())
+          made = f"derived/corpus/tables/{at['version']}/{at['input_hash']}"
           start = time.time()
-          named = db.execute(f"select stage, file from read_parquet('{current}')").fetchall()
-          print(f"read `current` from the bucket: {time.time() - start:.2f} s, {len(named)} outputs")
-          files = {}
-          for stage, file in named:
-              folder = (root / file).parent
-              for line in (folder / "_tables.jsonl").read_text().splitlines() if (folder / "_tables.jsonl").is_file() else []:
-                  row = json.loads(line)
-                  if row["table"] and row["envelope"] == Path(file).name:
-                      files.setdefault(row["table"], []).append(f"r2://{bucket}/{Path(file).parent}/{row['file']}")
-          for table, paths in sorted(files.items()):
-              quoted = ", ".join(f"'{p}'" for p in sorted(paths))
-              db.execute(f'create view "{table}" as select * from read_parquet([{quoted}])')
-              print(f"  {table}: {len(paths)} files")
+          files = db.execute(f"select * from read_json('r2://{bucket}/{made}/manifest.json')").fetchone()
+          listed = json.loads((root / made / "manifest.json").read_text())["files"]
+          print(f"read the manifest from the bucket: {time.time() - start:.2f} s, {len(listed)} tables")
+          files = set()
+          for name, said in sorted(listed.items()):
+              table = name.removesuffix(".parquet")
+              files.add(table)
+              db.execute(f"""create view "{table}" as select * from read_parquet('r2://{bucket}/{made}/{name}')""")
+              print(f"  {table}: one file, {said['bytes']} bytes, {said['rows']} rows from {said['from']} papers' files")
           questions = {
               "count every value": "select count(*) from value",
+              "the datasets most papers report on": "select dataset_printed, count(distinct work_id) from value where dataset_printed <> '' group by 1 order by 2 desc limit 3",
               "a name across papers": "select count(distinct work_id), count(*) from mention where lower(text) like '%clinvar%'",
               "values joined to their links": "select count(*) from value v join link l using (work_id, pred_id) where lower(v.metric_printed) like '%auroc%'",
               "one paper's values": "select count(*) from value where work_id = (select min(work_id) from value)",

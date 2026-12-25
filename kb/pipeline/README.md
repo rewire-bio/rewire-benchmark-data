@@ -66,10 +66,16 @@ specification), the mentions, the count (`derived/entities/<run>/`) and the run 
 bucket. The archive build starts it for the papers it files; by hand it does the papers with no
 stored output, or with `again` every paper at the current version of each stage.
 
+Outputs added to the bucket by anything but a pipeline run (a copy of the outputs another machine
+made) come without an index: a copied `_index.jsonl` would replace the bucket's. The `Stage indexes`
+workflow (`.github/workflows/reindex.yml`, by hand) then pulls the outputs of the stages it is given,
+runs `pipeline reindex` for each and puts back only the index files.
+
 `pipeline serve` answers the same questions one name at a time (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the counted names with or without a record, `corpus_name` gives one name's
 spellings, long forms, papers, printed sentences, records and the names and records spelled nearly
-the same, and `corpus_together` the names printed beside it.
+the same, `corpus_together` the names printed beside it, and `same_as` the other printed names that
+are the same thing, each with what says so.
 
 Without `PIPELINE_TAGGER` the mentions hold record names and abbreviations only, so `names.jsonl`
 is empty. The tagger needs `pip install gliner` and takes about 12 seconds a paper on a laptop CPU.
@@ -135,7 +141,9 @@ table of `export.TABLES`, named `<paper>.<table>.parquet`, each listed in the ve
 8.1.2). The stored outputs stay the source of truth: a table file is built from the output beside it
 and is read only while that output's hash is the one listed. The run then writes the whole-corpus
 pass `current` (`derived/corpus/current/`), which names the one output to read for each work and
-stage, so a question over papers never reads two versions of one paper.
+stage, so a question over papers never reads two versions of one paper, and the pass `tables`
+(`derived/corpus/tables/`), one file for each table with every paper's rows, which is what a question
+over all papers reads (the papers' own files answer when it is not there or is out of date).
 
 ```sh
 uv run pipeline tables --root .pipeline            # build what is missing

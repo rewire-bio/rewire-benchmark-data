@@ -1,0 +1,52 @@
+name: Linking benchmark
+
+# Scores one matcher of kb/linking on a set of the linking benchmark. For matchers made from
+# libraries too large to install on a laptop. By hand only; nothing is stored.
+
+on:
+  workflow_dispatch:
+    inputs:
+      matcher:
+        description: A matcher of kb/linking/link_match.py
+        default: glinker
+      set:
+        description: gold, dev or test
+        default: gold
+      packages:
+        description: Packages the matcher needs, as pip writes them
+        default: glinker==0.1.1
+      papers:
+        description: At most this many papers (0 for all)
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Install the matcher's packages
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          # shellcheck disable=SC2086
+          uv pip install $PACKAGES --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+      - name: Score
+        env:
+          MATCHER: ${{ inputs.matcher }}
+          SET: ${{ inputs.set }}
+          PAPERS: ${{ inputs.papers }}
+        run: |
+          set -o pipefail
+          LIMIT=""
+          if [ "$PAPERS" != "0" ]; then LIMIT="--papers $PAPERS"; fi
+          # shellcheck disable=SC2086
+          uv run --no-sync python kb/linking/link_score.py --matcher "$MATCHER" --set "$SET" $LIMIT | tee "$RUNNER_TEMP/score.txt"
+          { echo "$MATCHER on $SET (commit $GITHUB_SHA):"; echo '```'; cat "$RUNNER_TEMP/score.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

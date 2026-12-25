@@ -257,9 +257,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [ -d "$RUNNER_TEMP/reports" ] || exit 0
-          python - "$RUNNER_TEMP/reports" > "$RUNNER_TEMP/filed.json" <<'PY'
+          python - "$RUNNER_TEMP/reports" "$RUNNER_TEMP/out/index/merged.jsonl" > "$RUNNER_TEMP/filed.json" <<'PY'
           import json, pathlib, sys
-          ids = sorted({r["work_id"] for p in pathlib.Path(sys.argv[1]).rglob("ingest-report.json")
+          # An upload sent under the id of a merged work was filed in the work that stays
+          # (specification 4.9), and only that id is in the works list the pipeline reads.
+          merged = pathlib.Path(sys.argv[2])
+          stays = {r["work_id"]: r["into"] for r in map(json.loads, merged.read_text().splitlines())} if merged.is_file() else {}
+          ids = sorted({stays.get(r["work_id"], r["work_id"])
+                        for p in pathlib.Path(sys.argv[1]).rglob("ingest-report.json")
                         for r in [json.loads(p.read_text())]
                         # An upload that only adds code repositories changes no file the pipeline reads.
                         if r.get("status") == "filed" and r.get("work_id") and r.get("files")})
