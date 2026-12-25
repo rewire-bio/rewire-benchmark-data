@@ -389,7 +389,7 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
         h["id"]: (matcher, vocab, titles) for h in headings
     }
     stage = records.RecordsStage()
-    assert stage.ready() is None and len(stage.code_files()) == 8
+    assert stage.ready() is None and len(stage.code_files()) == 10
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
 
@@ -495,6 +495,8 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setattr(legacy, "exists", lambda rel: True)
     monkeypatch.setenv(read.ENV, "off")  # the table reading follows the metric agent unless it is switched off
     stage = records.RecordsStage()
+    assert stage.settings() == {"directions": "on"}
+    monkeypatch.setenv(records.DIRECTIONS, "0")  # the direction step has its own test
     plain = stage.version()
     assert stage.settings() == {}
     monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
@@ -1809,10 +1811,12 @@ def test_a_label_nobody_took_for_a_system_starts_no_new_system(linked, monkeypat
     assert {first, second} <= {r["pred_id"] for r in seen} and "no_system_named" not in batch.counts
     # without a link stage's decisions nothing is left out
     assert records.unlisted(records.casting.applied(inputs["extract"], held), None)[1] == []
-    # with PIPELINE_DIRECTIONS on, the written records are asked for the directions their concepts lack
+    # the written records are asked for the directions their concepts lack, unless PIPELINE_DIRECTIONS is off
     stage = records.RecordsStage()
+    monkeypatch.setenv(records.DIRECTIONS, "off")
     before = (stage.version(), {f.name for f in stage.code_files()})
-    monkeypatch.setenv(records.DIRECTIONS, "1")
+    assert "directions" not in stage.settings()
+    monkeypatch.delenv(records.DIRECTIONS)
     assert stage.settings()["directions"] == "on" and stage.version() != before[0]
     assert {f.name for f in stage.code_files()} - before[1] == {"directions.py", "directions.md"}
     shown: list = []

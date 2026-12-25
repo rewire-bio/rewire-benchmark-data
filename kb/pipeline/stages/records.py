@@ -39,7 +39,9 @@ RESULTS = [legacy.KB / "intake/results.py", legacy.KB / "intake/prompts/results.
 GATE = "PIPELINE_RESULTS_GATE"
 
 
-DIRECTIONS = "PIPELINE_DIRECTIONS"  # set to 1: the paper is asked which way is better where the concept does not say
+DIRECTIONS = (
+    "PIPELINE_DIRECTIONS"  # set to 0: the paper is not asked which way is better where the concept does not say
+)
 DATA_RECORDS = "PIPELINE_DATA_RECORDS"  # set to 1: the data the cast lists becomes dataset and benchmark records
 
 
@@ -55,9 +57,9 @@ def data_named(environ: dict[str, str] | None = None) -> bool:
 
 
 def directed(environ: dict[str, str] | None = None) -> bool:
-    """Whether a result whose concept gives no direction is asked of the paper (kb/pipeline/directions.py)."""
-    return ((os.environ if environ is None else environ).get(DIRECTIONS) or "").strip().lower() not in (
-        "",
+    """Whether a result whose concept gives no direction is asked of the paper (kb/pipeline/directions.py):
+    yes, unless PIPELINE_DIRECTIONS is set to 0, off or false."""
+    return ((os.environ if environ is None else environ).get(DIRECTIONS) or "1").strip().lower() not in (
         "0",
         "off",
         "false",
@@ -355,7 +357,7 @@ class RecordsStage(Stage):
                 # a proportion or a ratio has no direction of its own: the paper's is asked for
                 ask = ctx.settings.get("directions", directions.asked)
                 out["records"], gained = ask(out["records"], doc["records"], title, session)
-                out["counts"] = {**out["counts"], "direction_from_paper": gained}
+                out["counts"] = {**out["counts"], **({"direction_from_paper": gained} if gained else {})}
         except (llm.BudgetExceeded, harness.BudgetExceeded) as stop:
             raise Stop(str(stop)) from stop
         except Exception as error:
