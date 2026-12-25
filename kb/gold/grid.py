@@ -169,8 +169,7 @@ def later_blocks(grid: dict, rows: list[int], cols: list[int], header_rows: set[
             if heads and k != heads[-1] + 1:
                 break  # the next empty row
             if numeric_share(valued(k)) >= 0.5:
-                if heads:
-                    out[r] = heads
+                out[r] = heads
                 break
             heads.append(k)
     return out

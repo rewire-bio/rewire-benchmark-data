@@ -298,7 +298,8 @@ def test_a_sheet_of_tables_under_one_another_gives_each_its_own_header(tmp_path)
     ws.title = "Figure 4"
     for line in (["Method", "0-20% VAF", "20-40% VAF", None], ["VarNet", 0.5, 0.6, None], ["DeepSom", 0.4, 0.7, None], [],
                  ["Fig 4b", None, None, None], ["Method", "Purity 50%", "Purity 90%", "Full set"], ["VarNet", 0.3, 0.8, 0.77],
-                 ["DeepSom", "NA", "NA", "NA"], ["Mutect", 0.2, 0.9, 0.58], [], ["Values are AUPRC", None, None, None]):  # fmt: skip
+                 ["DeepSom", "NA", "NA", "NA"], ["Mutect", 0.2, 0.9, 0.58], [], ["Values are AUPRC", None, None, None], [],
+                 ["Total", 3, 5, 2]):  # fmt: skip
         ws.append(line)
     wb.save(tmp_path / "s.xlsx")
     (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"path": "s.xlsx", "sha256": "x"}]}))
@@ -313,4 +314,4 @@ def test_a_sheet_of_tables_under_one_another_gives_each_its_own_header(tmp_path)
     # A row of words between rows of numbers with no empty row before it, and a note after an
     # empty row with no numbers under it, start nothing.
     assert at["B8"]["role"] == "data" and at["B8"]["column_headers"] == ["Purity 50%"] and at["A11"].get("block") == 2
-    assert at["A11"]["role"] != "header"
+    assert at["A11"]["role"] != "header" and at["B13"]["column_headers"] == ["Purity 50%"]
