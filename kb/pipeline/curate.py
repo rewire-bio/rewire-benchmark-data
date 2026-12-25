@@ -34,7 +34,18 @@ from kb.pipeline import schema as schema_mod
 ARTICLE = ("article-xml", "article-html", "article-pdf")
 SUPPLEMENT = "supplement"
 FIGURE = "figure"  # the origin of a value the extraction read from a figure
-READ_FREE = (".xlsx", ".xls", ".csv", ".tsv", ".txt", ".zip", ".docx", ".xml", ".html")  # no reader needed
+READ = (
+    ".xlsx",
+    ".xls",
+    ".csv",
+    ".tsv",
+    ".txt",
+    ".zip",
+    ".docx",
+    ".xml",
+    ".html",
+    ".pdf",
+)  # a PDF needs the table reader
 SUPPLEMENT_ROWS = 200  # a supplementary table that gives more rows is a full listing, left out of the database
 SUPPLEMENT_BYTES = 25_000_000  # a larger supplement is a data release, not a table of the paper
 COLUMNS = ("paper", "collected", "tables", "tables with records", "rows", "rows lacking a required field")
@@ -63,10 +74,10 @@ def from_open_sources(request: str, out: Path) -> dict[str, Any]:
 
 def wanted_file(role: str, name: str, size: int, supplements: bool) -> bool:
     """Whether a fetched file is handed to the pipeline: the article always; with `supplements`, a
-    supplementary file of a kind the pipeline reads without a model, up to SUPPLEMENT_BYTES."""
+    supplementary file of a kind the pipeline reads, up to SUPPLEMENT_BYTES."""
     if role in ARTICLE:
         return True
-    return supplements and role == SUPPLEMENT and name.lower().endswith(READ_FREE) and size <= SUPPLEMENT_BYTES
+    return supplements and role == SUPPLEMENT and name.lower().endswith(READ) and size <= SUPPLEMENT_BYTES
 
 
 def collect(papers: list[str], out: Path, archive: Archive, supplements: bool = False) -> list[dict[str, Any]]:

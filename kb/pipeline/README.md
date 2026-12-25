@@ -244,7 +244,7 @@ uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
 | `--papers` | a text file with one DOI, PMC id or arXiv id per line (`#` starts a comment) |
 | `--schema` | a schema file: the tables you want and, for each field, a type and a description (next section). Leave it out and one is proposed from the tables the papers print, written to `<out>/schema.json` and filled; edit that file and run again to change what is kept |
 | `--want` | with no `--schema`: what you want from the papers, in a sentence, for the proposal to follow |
-| `--supplements` | also read each paper's supplementary spreadsheets, delimited and text files, zipped or not, up to 25 MB each. Supplementary PDFs are not read. A supplement can list everything that was tested, thousands of rows to a table, so a supplementary table that gives more than 200 rows is left out of the database and named in the report (`--supplement-rows N` changes the limit, 0 keeps every row) |
+| `--no-supplements` | read the article alone. By default each paper's supplementary files are read too: spreadsheets, delimited and text files, zipped or not, and PDFs, up to 25 MB each. A PDF's tables go through the table reader, like the article's. Some papers print every table in a supplement: one of two measured gave 10 rows from the article alone and 100 with its supplements, the other 80 and 196. A supplement can list everything that was tested, thousands of rows to a table, so a supplementary table that gives more than 200 rows is left out of the database and named in the report (`--supplement-rows N` changes the limit, 0 keeps every row) |
 | `--figures` | also read the values each paper's figures print (an inset table, numbers written on bars or beside curves) and fit them to the schema. It needs the article's PDF, takes about 90 seconds a paper on the plan sign-in, and reads every figure, most of which hold nothing the schema asks for. A value from a figure has no cell or sentence to point at: its `origin` is `figure` in the `source` table, the row's `source_table` names the figure, and the report counts such rows so they can be checked by eye |
 | `--knowledge <address or root>` | a knowledge base of papers already read, asked through the read API (`kb/pipeline/api.py`) when names are joined: the address of a server that offers it (`pipeline serve`, its `/api`), or a pipeline root on this machine, with `--index` for the bucket index. For each name it gives how many papers print it, how they spell it out and how else they write it, as evidence for the session, and two names it counts under one key are asked about |
 | `--out` | a folder; everything is kept there and a second run takes up where the first stopped |
@@ -281,7 +281,7 @@ number of it is printed in the passage it names. Eight open-access papers on the
 no table gave no rows without it and 36 with it.
 
 What it does not do yet: read the text of a paper whose tables already gave rows, read a value only
-drawn in a figure, read supplementary PDFs, or fetch a paper that is not open access.
+drawn in a figure, or fetch a paper that is not open access.
 
 ## Rows of a schema file (`--schema`)
 
