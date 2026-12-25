@@ -47,7 +47,7 @@ from kb.pipeline import works as works_mod
 from kb.pipeline.agent import harness, paper, step, table_reader
 from kb.pipeline.contracts import MODELS, Envelope, Mentions, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
-from kb.pipeline.stages import default, resolve
+from kb.pipeline.stages import default, passes, resolve
 from kb.pipeline.stages import mentions as mentions_stage
 from kb.pipeline.stages import structure as structure_stage
 from kb.pipeline.stages.archive import release_object
@@ -222,6 +222,11 @@ def entities(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pipeline", description=__doc__.split("\n")[0])
+    ap.add_argument(
+        "--passes",
+        action="store_true",
+        help="the corpus and the passes over it in place of the stages that make records",
+    )
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("stages", help="each stage, its version and whether it is ready")
     schema = sub.add_parser("schema", help="write the JSON Schema of every contract")
@@ -348,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     # lock becomes the one the other renderers take (set here, so the structure stage's files and
     # with them its stored outputs stay as they are).
     table_reader.RENDER = paper.pdfium_lock()
-    stages = default()
+    stages = passes() if args.passes else default()
     if args.command == "stages":
         for s in stages:
             reason = s.ready()
