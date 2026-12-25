@@ -37,11 +37,11 @@ def test_metric_from_labels_then_caption_and_system_skips_metric_names():
     assert vocab.metric(pred, "Macro-F1 scores for viral taxonomy. Means (standard deviations) are reported.") == ("macro-f1", "caption", "")
     assert vocab.metric(pred, "Precision and recall for each model.") == (None, "", "")
     assert vocab.metric({**pred, "labels": ["DNABERT-2", "AUROC"]}) == ("auroc", "label", "AUROC")
-    # the label known to be the value's system names no metric, by a reading or by the paper's list of systems
+    # a label the paper's list of systems holds as a system names no metric; a reading's subject may
     named = {**pred, "labels": ["AUROC", "set A"], "column_labels": ["AUROC"], "system": "auroc "}
-    assert vocab.metric(named)[0] == "auroc"
-    assert vocab.metric({**named, "reading": {"concept": ""}}, "Scores.") == (None, "", "")
-    assert vocab.metric({**named, "cast": {"member": "AUROC"}}) == (None, "", "")
+    assert vocab.metric(named)[0] == "auroc" and vocab.metric({**named, "reading": {"concept": ""}})[0] == "auroc"
+    assert vocab.metric({**named, "cast": {"member": "AUROC"}}, "Scores.") == (None, "", "")
+    assert vocab.metric({**named, "system": "other", "cast": {"member": "AUROC"}}) == (None, "", "")
     assert vocab.metric({**named, "cast": {"outside": True}})[0] == "auroc"
     rows = {"kind": "table", "metric": None, "labels": ["Sensitivity", "ExomeDepth"], "system": None}
     assert records.system_label(rows, vocab) == "ExomeDepth"
