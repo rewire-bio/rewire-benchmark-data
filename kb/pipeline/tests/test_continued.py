@@ -60,6 +60,11 @@ def test_only_a_headless_first_table_of_the_next_page_with_the_same_columns_is_c
     # a header read with a gap over a value column is damaged: nothing is carried on from it
     assert same(table("t1", 3, [["Cell line", "ToolA", ""], ["HeLa", "0.91", "0.88"]], header_rows=1), NEXT)
     assert not same(table("t1", 3, [["", "ToolA", "ToolB"], ["HeLa", "0.91", "0.88"]], header_rows=1), NEXT)
+    # a second label column may go unnamed, and a header of two rows names a column in either
+    wide = [["Method", "", "F1"], ["GATK", "SNP", "0.91"]]
+    assert not same(table("t1", 3, wide, header_rows=1), table("t2", 4, [["GATK", "indel", "0.70"]]))
+    two = [["", "Called", ""], ["Dataset", "", "Recall"], ["HG001", "12", "0.91"]]
+    assert not same(table("t1", 3, two, header_rows=2), NEXT)
     other = table("t0", 4, [["x", "1"]])
     assert same(FIRST, other, NEXT)  # another table of its own page stands before it
     # the table before must be the last of its page: here a later table of page 3 comes between

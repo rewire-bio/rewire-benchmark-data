@@ -90,7 +90,7 @@ def continued(document: Document) -> Document:
     from the later pages hold numbers under no name: 66 rows by 15 columns whose systems are in
     the header a page back. A table is taken as carrying on the one before it when it has no header
     cell, is the first table of its page, and the last table of the page before (in the same file)
-    has a header and as many columns, with a name over every column but the first (a header read
+    has a header and as many columns, with a name over every column of numbers (a header read
     with gaps is damaged, and carried on it would put a page of values under the wrong names). It
     then gets that header's cells above its own rows, each
     with the address of the place that prints it. Tables from a file's own markup are left alone."""
@@ -106,7 +106,7 @@ def continued(document: Document) -> Document:
             continue  # another table of its own page stands before it, or none on the page before
         first = tables[before[-1]]
         header = [c for c in first.cells if c.header]
-        if not header or first.cols != table.cols or not names_every_column(header, first.cols):
+        if not header or first.cols != table.cols or not names_every_column(first):
             continue
         down = max(c.row + c.row_span - 1 for c in header)
         moved = [c.model_copy(update={"row": c.row + down}) for c in table.cells]
@@ -115,10 +115,15 @@ def continued(document: Document) -> Document:
     return document.model_copy(update={"tables": tables}) if changed else document
 
 
-def names_every_column(header: list[Cell], cols: int) -> bool:
-    """Whether a header cell with text stands over every column after the first (the row labels')."""
-    named = {col for c in header if c.text.strip() for col in range(c.col, c.col + c.col_span)}
-    return all(col in named for col in range(2, cols + 1))
+STARTS_AS_A_NUMBER = re.compile(r"\s*[-+\u2212\u00b1]?\.?\d")
+
+
+def names_every_column(table: Table) -> bool:
+    """Whether a header cell with text stands over every column whose body cells hold numbers.
+    Label columns may go unnamed ("Method" and a blank beside it), value columns may not."""
+    named = {col for c in table.cells if c.header and c.text.strip() for col in range(c.col, c.col + c.col_span)}
+    valued = {c.col for c in table.cells if not c.header and STARTS_AS_A_NUMBER.match(c.text)}
+    return valued <= named
 
 
 FIGURE = re.compile(r"^(.*/figure(?:\[\d+\])?)/(?!.*/figure(?:\[\d+\])?/)")
