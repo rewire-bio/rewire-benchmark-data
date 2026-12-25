@@ -74,7 +74,8 @@ runs `pipeline reindex` for each and puts back only the index files.
 `pipeline serve` answers the same questions one name at a time (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the counted names with or without a record, `corpus_name` gives one name's
 spellings, long forms, papers, printed sentences, records and the names and records spelled nearly
-the same, and `corpus_together` the names printed beside it.
+the same, `corpus_together` the names printed beside it, and `same_as` the other printed names that
+are the same thing, each with what says so.
 
 Without `PIPELINE_TAGGER` the mentions hold record names and abbreviations only, so `names.jsonl`
 is empty. The tagger needs `pip install gliner` and takes about 12 seconds a paper on a laptop CPU.

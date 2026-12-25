@@ -187,6 +187,83 @@ def name(db: sqlite3.Connection, given: str, most: int = 12) -> dict[str, Any] |
     }
 
 
+# A caller's word for a kind, as the names are counted: a results schema says "method".
+KINDS = {"method": "system", "model": "system", "system": "system", "dataset": "dataset", "benchmark": "benchmark",
+         "task": "task", "metric": "metric"}  # fmt: skip
+
+
+def same_as(db: sqlite3.Connection, given: str, kind: str = "", limit: int = 20) -> dict[str, Any]:
+    """The other printed names that are the same thing as this one, each with what says so: a
+    record that holds both, a short form papers define, a second spelling, or the same name written
+    with a noun after it. A name no paper prints, like a kind nobody counts, has none: the list is
+    empty, never an error."""
+    from kb.pipeline import name_groups  # here: name_groups reads this module's tables
+
+    k = find(db, given)
+    out: dict[str, dict[str, Any]] = {}
+    if k is None:
+        return {"name": given, "same": []}
+    wanted = KINDS.get(kind.strip().lower(), "")
+
+    def papers(key: str) -> int:
+        row = db.execute("select papers from name where key = ?", (key,)).fetchone()
+        return row[0] if row else 0
+
+    def offer(name: str, record: str, score: float, evidence: str, n: int) -> None:
+        at = squash(name) + "|" + name
+        if name.strip() and name.strip() != given.strip() and (at not in out or out[at]["score"] < score):
+            out[at] = {"name": name, "record": record, "score": score, "evidence": evidence, "papers": n}
+
+    held = db.execute(
+        "select distinct record, kind from holds where key = ?1 or key in (select short from short where key = ?1) "
+        "order by record",
+        (k,),
+    ).fetchall()
+    for record, its_kind in held:
+        if wanted and its_kind != wanted:
+            continue
+        for other, name in db.execute("select key, name from holds where record = ? order by name", (record,)):
+            offer(name, record, 1.0, f"the {its_kind} record {record} holds both names", papers(other))
+    shorts = {s for (s,) in db.execute("select short from short where key = ?", (k,))}
+    spelled = db.execute(
+        "select text, count(distinct work) from seen where key = ? and by != 'record' group by text order by 2 desc, 1",
+        (k,),
+    ).fetchall()
+    asked = squash(corpus._bare(given))
+    for text, n in spelled:
+        its = squash(corpus._bare(text))
+        if its == asked or (its not in shorts and asked not in shorts):
+            offer(text, "", 1.0, "the same spelling but for case, spacing and punctuation", n)
+        elif its in shorts:
+            offer(text, "", 0.95, f"{n} paper(s) print it as the short form of this name", n)
+        else:
+            offer(text, "", 0.95, "papers define the name asked about as its short form", n)
+    for long, n in db.execute(
+        "select long, count(distinct work) from seen where by = 'abbreviation' and long != '' and key = ? "
+        "group by long order by 2 desc, 1 limit ?",
+        (k, limit),
+    ):
+        offer(long, "", 0.95, f"{n} paper(s) define the short form with this long form", n)
+    # the same name written with a noun after it, in either direction
+    own = db.execute("select name from name where key = ?", (k,)).fetchone()
+    rest, noun, part = name_groups.head(own[0]) if own else ("", "", False)
+    if (
+        noun
+        and not part
+        and (row := db.execute("select name, papers from name where key = ?", (squash(rest),)).fetchone())
+    ):
+        offer(row[0], "", 0.9, f'this name is that one written with "{noun}" after it', row[1])
+    longer = (
+        "select name, papers from name where key != ?1 and substr(key, 1, length(?1)) = ?1 order by papers desc, key"
+    )
+    for name, n in db.execute(longer, (k,)):
+        rest, noun, part = name_groups.head(name)
+        if noun and not part and squash(rest) == k:
+            offer(name, "", 0.9, f'the same name written with "{noun}" after it', n)
+    same = sorted(out.values(), key=lambda e: (-e["score"], -e["papers"], e["name"]))
+    return {"name": given, "same": same[: max(1, limit)]}
+
+
 def together(db: sqlite3.Connection, given: str, kind: str = "", limit: int = 25) -> dict[str, Any] | None:
     """The names printed in the same passage, caption or table as this one, by how many papers
     print the two together."""
