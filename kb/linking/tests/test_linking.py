@@ -532,8 +532,11 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
               {**figure, "cell_id": "own-table", "locator": {"sheet": "Table S2", "file": "a.xlsx"}},
               {**figure, "cell_id": "by-caption", "locator": {"file": "a.pdf"}, "caption": "Fig. 3 | F1 per sample"},
               {**figure, "cell_id": "unnumbered", "locator": {"sheet": "results", "file": "a.xlsx"}},
-              {**figure, "cell_id": "same-measure", "semantic": {"metric_concept": "mcc"}}]  # fmt: skip
-    assert set(benchmark.cell_truth(store, tables, paper, support)) == {"plotted", "own-table", "unnumbered", "same-measure"}
+              {**figure, "cell_id": "same-measure", "semantic": {"metric_concept": "mcc"}},
+              {**figure, "cell_id": "worded", "semantic": {"metric_printed": "Matthews corr."}},
+              {**figure, "cell_id": "unreported", "semantic": {"metric_printed": "Unreported"}}]  # fmt: skip
+    kept = {"plotted", "own-table", "unnumbered", "same-measure", "worded"}
+    assert set(benchmark.cell_truth(store, tables, paper, support)) == kept
     assert benchmark.numbered("Supp. Table 2, Table S2 and Extended Data Fig. 3") == {("table", "s2"), ("figure", "e3")}
     results["r-a2"]["attributes"]["source_locator"] = ""
     assert "no-result" not in got and "other-row" not in got
