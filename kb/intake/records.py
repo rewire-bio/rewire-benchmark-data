@@ -165,8 +165,12 @@ class Vocab:
     def metric(self, pred: dict, caption: str = "") -> tuple[str | None, str, str]:
         """The metric concept of a value, where it was read (its own labels, nearest first, then the
         caption of its table) and the label that named it."""
+        # A label the paper's own list of systems holds as a system's printed name names no metric,
+        # whatever letters it has ("Glide_SP" is not a specificity). A subject only a table reading
+        # named is still asked: it may be a heading that holds the measure ("Specificity (mock 03)").
+        subject = {str(x).strip().casefold() for x in (pred.get("cast") or {}).get("held") or []}
         for text in [pred.get("metric") or ""] + list(reversed(pred.get("labels") or [])):
-            if text.strip():
+            if text.strip() and text.strip().casefold() not in subject:
                 key, settled = self.named(text)
                 if settled:
                     return (key, "label", text) if key else (None, "", "")
@@ -176,7 +180,7 @@ class Vocab:
         if key:
             return key, "caption", ""
         for text in reversed(pred.get("column_labels") or pred.get("labels") or []):
-            key = self.by_caption(text, caption)
+            key = None if text.strip().casefold() in subject else self.by_caption(text, caption)
             if key:
                 return key, "caption", text
         return None, "", ""

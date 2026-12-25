@@ -518,7 +518,8 @@ class RecordsStage(Stage):
             # a made record the store may already hold under a longer name: for a person to join
             out["entity_requests"] = [*out["entity_requests"], *copies]
         held = {r.pred_id: (r.model_extra or {}).get("cast") for r in extraction.records}
-        held = {k: v for k, v in held.items() if v}
+        # a fate carries what the cast changed or refused, not the mark of a label it simply holds
+        held = {k: v for k, v in held.items() if v and ("member" in v or v.get("outside"))}
         return RecordBatch(
             work_id=work.work_id,
             records=[*([made] if made else []), *out["records"]],
