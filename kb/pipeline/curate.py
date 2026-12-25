@@ -30,6 +30,7 @@ from typing import Any
 
 from kb.pipeline import database, export
 from kb.pipeline import schema as schema_mod
+from kb.pipeline.contracts import Rows
 
 ARTICLE = ("article-xml", "article-html", "article-pdf")
 SUPPLEMENT = "supplement"
@@ -267,6 +268,33 @@ def proposed(
     return path
 
 
+def graphed(out: Path, schema: schema_mod.Schema, rows: list[Rows], groups: list[dict[str, Any]]) -> str:
+    """Write the run's knowledge graph tables to `<out>/graph` and return the report's lines on them."""
+    from kb.pipeline import graph
+
+    listed = out / "works.jsonl"
+    works = [json.loads(line) for line in listed.read_text().splitlines()] if listed.is_file() else []
+    tables = graph.build(schema, rows, works, groups)
+    held = graph.write(tables, out / "graph")
+
+    def original(sha256: str) -> bytes | None:
+        path = out / "objects" / sha256
+        return path.read_bytes() if path.is_file() else None
+
+    checked = graph.check(tables, original)
+    text = (
+        f"\nThe knowledge graph is in graph/, one Parquet file for each table: {held['work']} works, "
+        f"{held['entity']} entities, {held['statement']} statements, {held['evidence']} lines of evidence and "
+        f"{held['mapping']} mappings. {checked['resolve']} of {checked['addresses']} addresses print in the archived "
+        f"file what the evidence holds; {checked['without_address']} lines of evidence have no address "
+        "(a value the reader gave from a caption or the text, or one only a figure shows).\n"
+    )
+    if checked["wrong"]:
+        text += "\nAddresses that do not print what the evidence holds (the first of them):\n\n"
+        text += "".join(f"- {statement}, {field}: {reason}\n" for statement, field, reason in checked["wrong"])
+    return text
+
+
 def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
            propose: Propose = by_the_reader, same: Same = said_by_the_reader,
@@ -299,7 +327,7 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     stored.parent.mkdir(parents=True, exist_ok=True)
     stored.write_text(json.dumps(groups, indent=1, ensure_ascii=False) + "\n")
     database.export(rows, out / "rows")
-    text = report(collected, latest_report(root), held, out)
+    text = report(collected, latest_report(root), held, out) + graphed(out, schema, rows, groups)
     if unjoined:
         text += f"\nNames that denote one thing were not joined: the session failed ({unjoined}). Run again to retry.\n"
     if groups:
