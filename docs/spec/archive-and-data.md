@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.9, 2026-12-24. Owner: Tim Richardson.
+Version 3.8, 2026-12-24. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
