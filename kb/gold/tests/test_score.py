@@ -188,3 +188,17 @@ def test_figure_key_keeps_supplementary_figures_apart_and_consistent():
     assert score.fig_key("Figure 10") == "figure 10" and score.fig_key("Figure: 4") == "figure 4"
     assert score.fig_key("Extended Data Fig. 3") == "figure e3" and score.fig_key("Graphical abstract") == "graphical abstract"
     assert score.fig_key(None) is None
+
+
+def test_a_figure_value_goes_to_its_figure_before_a_table_printing_the_same_number():
+    gold = [cell("a", "30.6", ["Astra"], ["Aggregate %"]),
+            cell("f", "30.6", ["Astra"], ["Mean"], item="fig", kind="figure", figure_id="Figure 2")]  # fmt: skip
+    its = items(fig=Item("fig", "figure", "transcribed", None, 1.0))
+    figure = {"pred_id": "p1", "kind": "figure", "table_ref": None, "value": "30.6", "labels": ["Astra", "Aggregate %"],
+              "figure_id": "Fig. 2"}  # fmt: skip
+    table = pred("p2", "30.6", ["Astra", "Aggregate %"], table_ref=None)
+    r = score.score_paper(gold, its, [figure, table], TAU)
+    assert r["matched"] == 2 and r["false_positives"] == 0
+    # A figure value whose figure the gold does not hold can still take a table's cell.
+    r = score.score_paper(gold, its, [{**figure, "figure_id": "Figure 9"}], TAU)
+    assert r["matched"] == 1 and r["matches"][0]["cell_id"] == "a"

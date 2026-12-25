@@ -327,6 +327,15 @@ def score_paper(gold: list[dict], items: dict[str, Item], preds: list[dict], tau
         matches += got
         used = {id(m[0]) for m in got}
         remaining = [p for p in remaining if id(p) not in used]
+    # A value read from a figure goes to that figure's own cell before a table or a sentence that
+    # prints the same number can take it: the table's own value cannot pair with a figure cell, so
+    # otherwise one of the two gold cells is left with nothing though both were read.
+    for unresolved in (False, True):
+        pool = [c for c in cells if c.kind == "figure" and bool(c.unresolved) == unresolved]
+        got = assign([p for p in remaining if p.get("kind") == "figure"], pool, taken, tau, "figure", items)
+        matches += got
+        used = {id(m[0]) for m in got}
+        remaining = [p for p in remaining if id(p) not in used]
     # Stage B
     got = assign(remaining, table_cells, taken, tau, "table", items)
     matches += got
