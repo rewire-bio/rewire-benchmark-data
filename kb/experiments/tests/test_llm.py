@@ -218,6 +218,54 @@ def test_column_roles_emits_only_result_columns(tmp_path):
     assert [(p["address"], p["value"], p["metric"]) for p in preds] == [("r1c2", "0.91", "AUROC")]
 
 
+def test_tables_of_one_shape_are_asked_once_when_the_first_answers_agree(tmp_path):
+    from arms import column_roles
+
+    def sheet(name, value, head="AUROC"):
+        cells = [grid_cell("header", "Model", 1, "A", kind="spreadsheet"), grid_cell("header", head, 1, "B", kind="spreadsheet"),
+                 grid_cell("stub", "DNABERT", 2, "A", kind="spreadsheet"), grid_cell("data", value, 2, "B", kind="spreadsheet")]
+        return [{**c, "locator": {**c["locator"], "sheet": name}} for c in cells]
+
+    class ByTable(FakeClient):
+        """Answers with the metric the test gives for the sheet the request shows, AUROC otherwise."""
+
+        def __init__(self, metrics):
+            super().__init__({})
+            self.metrics = metrics
+
+        def stream(self, **kwargs):
+            shown = json.dumps(kwargs["messages"])
+            metric = next((m for name, m in self.metrics.items() if f"!{name}" in shown), "AUROC")
+            self.answer = {"columns": [{"column": "B", "role": "result", "metric": metric, "unit": ""}] if metric else []}
+            return super().stream(**kwargs)
+
+    def run(folder, sheets, config, metrics=None):
+        folder.mkdir()
+        (folder / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for cells in sheets for c in cells))
+        (folder / "prepass.json").write_text(json.dumps({"floor": []}))
+        client = ByTable(metrics or {})
+        session = llm.Session(folder / "cache", 5.0, client)
+        preds = column_roles.extract(folder, folder, config, session=session, repeat=0)
+        return [(p["table_ref"][-2:], p["value"], p["metric"]) for p in preds], len(client.requests)
+
+    five = [sheet(f"P{n}", f"0.{n}") for n in range(1, 6)]
+    wanted = [(f"P{n}", f"0.{n}", "AUROC") for n in range(1, 6)]
+    often = {"same_shape": 5, "agreeing": 2}
+    # The first two tables of a shape that repeats often enough are asked; alike, they stand for the rest.
+    assert run(tmp_path / "often", five, often) == (wanted, 2)
+    # Under the count each table is asked, as before.
+    assert run(tmp_path / "few", five, {}) == (wanted, 5)
+    # Sheets with one header whose measure differs by sheet are each asked and keep their own measure.
+    preds, calls = run(tmp_path / "differ", five, often, {"P2": "L2 norm"})
+    assert calls == 5 and preds[1] == ("P2", "0.2", "L2 norm") and preds[4] == ("P5", "0.5", "AUROC")
+    # A table headed otherwise is not of the shape, and neither is one with no header row.
+    assert run(tmp_path / "other", [*five, sheet("Q9", "5", head="Layers")], often)[1] == 3
+    bare = [[c for c in cells if c["role"] != "header"] for cells in five]
+    assert run(tmp_path / "bare", bare, often)[1] == 5
+    # Answers that name no column stand for nothing.
+    assert run(tmp_path / "empty", five, often, {f"P{n}": "" for n in range(1, 6)}) == ([], 5)
+
+
 def test_column_roles_orders_sheet_columns(tmp_path):
     from arms import column_roles
     cells = [grid_cell("data", "1", 2, c, kind="spreadsheet") for c in ("AA", "B", "Z")]
