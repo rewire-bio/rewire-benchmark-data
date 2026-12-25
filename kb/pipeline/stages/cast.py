@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy, readings
+from kb.pipeline import headings, legacy, readings
 from kb.pipeline.agent import cast, harness, step, store_space
 from kb.pipeline.contracts import Cast, EvalResult, Extraction, Reading, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
@@ -54,7 +54,7 @@ def as_read(inputs: dict[str, BaseModel]) -> Extraction:
     extraction, structured, reading = inputs["extract"], inputs["structure"], inputs.get("read")
     assert isinstance(extraction, Extraction) and isinstance(structured, Structured)
     if isinstance(reading, Reading):
-        return readings.applied(extraction, reading, structured.document)[0]
+        return readings.applied(extraction, reading, headings.continued(structured.document))[0]
     return extraction
 
 
@@ -71,7 +71,7 @@ class CastStage(Stage):
         return {"caster": ":".join(agent), **({"data": True} if with_data() else {})}
 
     def code_files(self) -> list[Path]:
-        on = [Path(cast.__file__), cast.PROMPT, Path(readings.__file__)] if chosen() else []
+        on = [Path(cast.__file__), cast.PROMPT, Path(readings.__file__), Path(headings.__file__)] if chosen() else []
         return [Path(__file__), *on, *([cast.DATA_PROMPT] if on and with_data() else [])]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Cast:
@@ -91,7 +91,7 @@ class CastStage(Stage):
                 work.work_id,
                 work.title or work.work_id,
                 extraction,
-                store_space.space(structured.document),
+                store_space.space(headings.continued(structured.document)),
                 runner,
                 ":".join(agent),
                 with_data(),
