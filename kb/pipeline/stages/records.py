@@ -169,7 +169,131 @@ def matcher_from(links: BaseModel | None, ranked: Any, candidates: Any = None) -
     return matcher
 
 
-def unlisted(extraction: Extraction, links: BaseModel | None) -> tuple[Extraction, list[dict[str, Any]]]:
+def place_of(record: Any) -> tuple[str, str] | None:
+    """The table or figure a value was read from; None for a result stated in the text."""
+    extra = record.model_extra or {}
+    name = record.table_ref or extra.get("figure_id") or extra.get("caption") or extra.get("context") or ""
+    return None if record.kind == "text" else (record.file or "", " ".join(str(name).split())[:200])
+
+
+def alone(
+    extraction: Extraction, links: BaseModel | None, cast: Cast, called: dict[str, str] | None = None
+) -> tuple[Extraction, BaseModel | None]:
+    """The paper's one own system, given to the tables and figures whose subjects are not systems.
+
+    A paper that introduces one system and prints a figure of its sensitivity by cohort names the
+    system nowhere in the figure: the rows are cohorts, the columns measures. Where the cast lists
+    exactly one own system that is no variant of another, a table or figure is that system's when
+    no value of it names any other (none holds a cast member, none has a name the link stage read,
+    none is linked to another record) and something says what its subjects are: a label of it is
+    one the cast refused as a system ("Training": a cohort), or the link stage put a value of it
+    under the system's record by what the paper says. Such a value is written under the system, not
+    as a configuration of it called "Training". The system's record is the one such values, or the
+    values that name the system, were linked to, and only when the store calls it as the paper calls
+    the system (`called`: record id to name); else the values are a new system of that name.
+    A table of rows nobody named (bars of a figure with no legend, or refused only as "bar 1" to
+    "bar 6") is left alone: the paper may compare several systems there.
+    So is a table in which some row names a system."""
+    own = [m for m in cast.members if m.own and not m.variant_of.strip()]
+    if not isinstance(links, Links) or len(own) != 1:
+        return extraction, links
+    lead = own[0].name
+    names = casting.Names(cast.members)
+    decided = {d.pred_id: d for d in links.decisions}
+    refused = refused_by(cast)
+
+    def refused_label(record: Any) -> bool:
+        """A label of the value, or the subject its reading took, is one the cast refused as a system."""
+        return any(casting.squash(str(x)) in refused for x in [record.system or "", *record.labels] if x)
+
+    def unnamed(record: Any) -> bool:
+        """No label of the value holds a system of the cast, or its subject is no system."""
+        return bool(((record.model_extra or {}).get("cast") or {}).get("outside")) or refused_label(record)
+
+    def same_name(record_id: str) -> bool:
+        stored, said = casting.squash((called or {}).get(record_id, "")), casting.squash(lead)
+        return bool(stored) and (stored in said or said in stored)
+
+    # the record the paper's values of this system were linked to: under its name or under a refused
+    # label, and called in the store as the paper calls the system
+    linked = {
+        decided[r.pred_id].system
+        for r in extraction.records
+        if r.pred_id in decided
+        and decided[r.pred_id].system
+        and (lead in [names.held(str(x)) for x in r.labels] or refused_label(r))
+    }
+    agreeing = sorted(x for x in linked if same_name(x))
+    record_id = agreeing[0] if len(agreeing) == 1 else None
+
+    def nameless(record: Any) -> bool:
+        d = decided.get(record.pred_id)
+        if d is None or not unnamed(record) or named_in(d, refused):
+            return False
+        return not d.system or d.system == record_id
+
+    # A refused label that differs from another label of its table or figure only in a number ("bar 1"
+    # beside "bar 2" to "bar 6") counts places, not conditions: each may stand for a system the figure
+    # does not name, and a table or figure that has one is left alone.
+    def said_by(record: Any) -> set[str]:
+        return {casting.squash(str(x)) for x in [record.system or "", *record.labels] if x}
+
+    numbered: dict[tuple[tuple[str, str] | None, str], set[str]] = {}
+    for record in extraction.records:
+        for label in said_by(record):
+            if label != (stem := label.rstrip("0123456789")):
+                numbered.setdefault((place_of(record), stem), set()).add(label)
+
+    def counted(record: Any) -> bool:
+        place = place_of(record)
+        return any(len(numbered.get((place, x.rstrip("0123456789")), ())) > 1 for x in said_by(record) & refused)
+
+    def told(record: Any) -> bool:
+        return bool(said_by(record) & refused) or bool(record_id and decided[record.pred_id].system == record_id)
+
+    # a place is taken when every value is nameless, none is counted, and one says what the subjects are
+    places: dict[tuple[str, str], list[bool]] = {}
+    for record in extraction.records:
+        if (place := place_of(record)) is not None:
+            was = places.get(place, [True, False])
+            free = was[0] and nameless(record) and not counted(record)
+            places[place] = [free, was[1] or told(record)]
+    taken = {r.pred_id for r in extraction.records if all(places.get(place_of(r) or ("", ""), [False]))}
+    if not taken:
+        return extraction, links
+    why = "the table or figure names no system and its subjects are none; the paper's one own system"
+    records = [
+        r.model_copy(update={"system": lead, "labels": [lead, *r.labels], "cast": {"member": lead, "alone": True}})
+        if r.pred_id in taken
+        else r
+        for r in extraction.records
+    ]
+    decisions = [
+        d.model_copy(update={"system": record_id, "named": None if record_id else lead, "why": why})
+        if d.pred_id in taken
+        else d
+        for d in links.decisions
+    ]
+    return extraction.model_copy(update={"records": records}), links.model_copy(update={"decisions": decisions})
+
+
+def refused_by(cast: Cast | None) -> frozenset[str]:
+    """The labels the cast's sessions took off the list of systems, each with a reason ("Training":
+    a cohort, not a system), as compared with a name."""
+    return frozenset(casting.squash(label) for label in (cast.not_systems if cast else {}))
+
+
+def named_in(decision: Any, refused: frozenset[str]) -> bool:
+    """Whether the link stage read a name for a value in the paper. A name that is a label the cast
+    refused is no name: one question about one label read it as a system, and the session that
+    listed the paper's systems, with the whole paper open, said what it is instead."""
+    name = (decision.named or "").strip()
+    return bool(name) and casting.squash(name) not in refused
+
+
+def unlisted(
+    extraction: Extraction, links: BaseModel | None, cast: Cast | None = None
+) -> tuple[Extraction, list[dict[str, Any]]]:
     """The extraction without the values that would start a new system on a label nobody took for one.
 
     A value the cast marks `outside` has no label that names a system the paper evaluates. Where the
@@ -179,7 +303,8 @@ def unlisted(extraction: Extraction, links: BaseModel | None) -> tuple[Extractio
     cast says: the list misses systems, and a link or a name is evidence of its own."""
     if not isinstance(links, Links):
         return extraction, []
-    found = {d.pred_id: bool(d.system or (d.named or "").strip()) for d in links.decisions}
+    refused = refused_by(cast)
+    found = {d.pred_id: bool(d.system or named_in(d, refused)) for d in links.decisions}
     out = [
         r
         for r in extraction.records
@@ -264,6 +389,7 @@ class RecordsStage(Stage):
             made = new_source(work)
             source_id = made["id"]
         structured = inputs.get("structure")
+        cat = ctx.settings.get("catalogue", catalogue)()
         not_results: list[dict[str, Any]] = []
         unnamed: list[dict[str, Any]] = []
         if isinstance(structured, Structured):
@@ -280,9 +406,11 @@ class RecordsStage(Stage):
             if isinstance(cast, Cast):
                 # the paper's systems, listed once: a read subject that names none gives way to a label that does
                 extraction = casting.applied(extraction, cast)
-                extraction, unnamed = unlisted(extraction, inputs.get("link"))
+                called = {key: str(record.get("name") or "") for key, record in cat.store.records.items()}
+                extraction, alone_links = alone(extraction, inputs.get("link"), cast, called)
+                inputs = {**inputs, **({"link": alone_links} if alone_links is not None else {})}
+                extraction, unnamed = unlisted(extraction, inputs.get("link"), cast)
         w = ctx.settings.get("writer", writer)()
-        cat = ctx.settings.get("catalogue", catalogue)()
         named = None
         listed = inputs.get("cast")
         if data_named() and isinstance(listed, Cast) and listed.data:
