@@ -361,7 +361,7 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
     tools = asyncio.run(server.list_tools())
     assert sorted(t.name for t in tools) == sorted([
         "overview", "papers", "paper", "output", "values", "rows", "source_tables", "source_table", "source_cells",
-        "source_cell", "source_find", "search", "corpus_names", "corpus_name", "corpus_together",
+        "source_cell", "source_find", "search", "corpus_names", "corpus_name", "corpus_together", "same_as",
         "archive_overview", "archive_works", "archive_work", "archive_files", "tables_overview", "table_rows", "query",
     ])  # fmt: skip
     assert all(t.annotations.read_only_hint and t.description for t in tools)
@@ -398,7 +398,7 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
             call()
     offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
     assert offered == {"overview", "papers", "paper", "output", "values", "search", "rows", "corpus_names",
-                       "corpus_name", "corpus_together", "archive_overview", "archive_works", "archive_work",
+                       "corpus_name", "corpus_together", "same_as", "archive_overview", "archive_works", "archive_work",
                        "archive_files", "tables_overview", "table_rows"}  # fmt: skip
     ran = []
 
@@ -520,6 +520,24 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
     near = served.corpus_name("PDBbind")
     assert near["near_names"] == [] and near["papers"] == 1
 
+    # same_as: a second spelling, a defined short form and its long form, each with what says so
+    same = {e["name"]: e for e in served.same_as("Protein Data Bank")["same"]}
+    assert same["PDB"]["score"] == 0.95 and "short form" in same["PDB"]["evidence"]
+    assert served.same_as("PDB")["same"][0] == {
+        "name": "the PDB", "record": "", "score": 1.0, "papers": 1,
+        "evidence": "the same spelling but for case, spacing and punctuation",
+    }  # fmt: skip
+    long = {e["name"]: e for e in served.same_as("PDB")["same"]}["Protein Data Bank"]
+    assert long["score"] == 0.95 and "short form" in long["evidence"]
+    assert [e["name"] for e in served.same_as("model a")["same"]] == ["Model A", "Model-A"]
+    assert served.same_as("Model-A", limit=1)["same"][0]["record"] == "model-a"  # the record's own name comes first
+    # a kind the records are not of leaves the record out; a word that is no kind is ignored
+    assert all(not e["record"] for e in served.same_as("Model-A", kind="dataset")["same"])
+    assert served.same_as("Model-A", kind="method") == served.same_as("Model-A", kind="whatever")
+    assert served.same_as("Nobody Prints This") == {"name": "Nobody Prints This", "same": []}
+    # the store holds only the short form: the long form reaches the record and its name
+    assert short.same_as("Protein Data Bank")["same"][0]["evidence"] == "the dataset record d-pdb holds both names"
+
     beside = served.corpus_together("Protein Data Bank")
     assert {b["name"]: b["papers_together"] for b in beside["together"]} == {
         "Model A": 2, "EVE": 1, "PDBbind": 1, "Reworded Name": 1,
@@ -546,3 +564,21 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
     assert text_of(call_tool(server, "corpus_names", {"record": "without"}))["total"] == 1
     assert text_of(call_tool(server, "corpus_name", {"name": "PDB"}))["papers"] == 3
     assert text_of(call_tool(server, "corpus_together", {"name": "PDB"}))["together"]
+
+
+def test_same_as_joins_a_name_and_the_same_name_written_with_a_noun(tmp_path):
+    put(tmp_path, PAPER, "mentions", {"work_id": PAPER, "mentions": [
+        tagged("p1", "ClinVar"), tagged("p1", "ClinVar database"), tagged("p1", "ClinVar variants"),
+        tagged("p1", "ClinVarious"), tagged("p1", "Lone dataset"),
+    ]})  # fmt: skip
+    served = serve.Derived(tmp_path, record_names=lambda: {})
+    assert served.same_as("ClinVar")["same"] == [{
+        "name": "ClinVar database", "record": "", "score": 0.9, "papers": 1,
+        "evidence": 'the same name written with "database" after it',
+    }]  # fmt: skip
+    back = served.same_as("ClinVar database")["same"]
+    assert [(e["name"], e["evidence"]) for e in back] == [
+        ("ClinVar", 'this name is that one written with "database" after it')
+    ]
+    # a part of the thing is not the thing, and a head nobody prints alone joins nothing
+    assert served.same_as("ClinVar variants")["same"] == [] and served.same_as("Lone dataset")["same"] == []

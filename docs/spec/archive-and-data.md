@@ -560,10 +560,13 @@ server with `--index <folder>`), the corpus (the `source_` operations) and the d
 HTTP serves each at `GET /api/<operation>?<parameter>=<value>` and lists them at `GET /api`. MCP offers
 each as a tool of the same name. An agent uses the tools; a program may use either.
 
-Three of its tools read all papers at once, from the stored mentions (`kb/pipeline/corpus_db.py`):
+Four of its tools read all papers at once, from the stored mentions (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the names counted over every paper, with or without a record; `corpus_name` gives
 one name's spellings, long forms, papers, records and the names and records spelled nearly the same;
-`corpus_together` gives the names printed in the same place as a name.
+`corpus_together` gives the names printed in the same place as a name; `same_as` gives the other
+printed names that are the same thing as a name, each with a score and what says so (a record that
+holds both, a short form papers define, a second spelling, the same name written with a noun after
+it), and an empty list for a name no paper prints.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
