@@ -335,9 +335,30 @@ def capped(tables: list[Table], name: str) -> tuple[list[Table], dict[str, str]]
     return out, cut
 
 
+TABLE_WRAP = re.compile(rb"<table-wrap[\s>].*?</table-wrap>", re.S)
+WRAP_LABEL = re.compile(rb"<label[^>]*>(.*?)</label>", re.S)
+
+
+def pictured_tables(data: bytes) -> list[str]:
+    """The labels of the tables an article's markup holds as pictures: a table-wrap with no row in
+    it. Such a table's numbers are nowhere in the markup, only on the PDF's page. A label that is
+    the number alone ("2") is given as "Table 2"; a pictured table with no label is "". The extract
+    step has the same rule for the files it reads (kb/extractor/run.py)."""
+    found = []
+    for wrap in TABLE_WRAP.findall(data):
+        if b"<tr" not in wrap:
+            label = WRAP_LABEL.search(wrap)
+            text = re.sub(rb"<[^>]+>", b"", label.group(1)).decode("utf-8", "replace") if label else ""
+            name = re.sub(r"\s+", " ", text).strip()
+            found.append(f"Table {name}" if re.fullmatch(r"S?\d+\.?", name) else name)
+    return found
+
+
 def read_file(sha: str, name: str, data: bytes, member: str | None = None, start: tuple[int, int] = (1, 1),
-              tables_of: pdf.Transcribe | None = None, by: str = "") -> Read:  # fmt: skip
-    """The tables and passages of one file, and what could not be read with the reason."""
+              tables_of: pdf.Transcribe | None = None, by: str = "", only: set[str] | None = None) -> Read:  # fmt: skip
+    """The tables and passages of one file, and what could not be read with the reason. With `only`,
+    a PDF is read for its tables alone, and for the tables so named alone when `only` names any:
+    its text is the text of the markup it stands beside."""
     at = {"file": sha, "member": member}
     shown_name = member or name or sha[:12]
     kind = kind_of(member or name, data)
@@ -354,10 +375,10 @@ def read_file(sha: str, name: str, data: bytes, member: str | None = None, start
             return [], read_text(data, at, shown_name, start[1]), {}
         if kind == "pdf":
             pages = pdf.pages_of(data)
-            passages, lost = pdf.read_prose(pages, at, shown_name, start[1])
+            passages, lost = ([], {}) if only is not None else pdf.read_prose(pages, at, shown_name, start[1])
             if tables_of is None:
                 return [], passages, {**lost, shown_name: NO_READER}
-            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of, pages)
+            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of, pages, only)
             return [t.model_copy(update={"read_by": by}) for t in tables], passages, {**lost, **unread}
         if kind == "zip" and member is None:
             return read_archive(sha, data, start, tables_of, by)
