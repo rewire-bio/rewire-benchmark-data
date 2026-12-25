@@ -493,3 +493,30 @@ def test_article_text_reads_a_formula_given_in_several_forms_once(tmp_path):
     only = '<inline-formula><alternatives><tex-math>x</tex-math><inline-graphic/></alternatives></inline-formula>'
     (tmp_path / "a.xml").write_text(f"<article><body><p>Slopes were {alt} and {tex}{only}.</p></body></article>")
     assert text_results.article_text(tmp_path / "a.xml") == "Slopes were -0.016 and -0.062."
+
+
+def test_a_second_line_of_headings_starts_a_new_table():
+    from arms import pdf_table_pages
+
+    def row(label, *cells, group=""):
+        return {"group": group, "label": label, "cells": list(cells)}
+
+    columns = [{"group": "", "header": "EF (SFT)"}, {"group": "", "header": "EF (RL)"}]
+    table = {"caption": "Table 3", "columns": columns, "rows": [
+        row("Random", "3.1", "4.0"), row("ESM", "3.9", "4.8"), row("Training strategy", "EF", "nAUC (%) / FH (%)"),
+        row("SFT", "4.83", "17.2 / 23.2"), row("GRPO", "4.29", "14.9 / 20.5")]}  # fmt: skip
+    top, below = pdf_table_pages.stacked(table)
+    assert [r["label"] for r in top["rows"]] == ["Random", "ESM"] and top["columns"] == columns
+    assert [c["header"] for c in below["columns"]] == ["EF", "nAUC (%) / FH (%)"] and below["caption"] == "Table 3"
+    cells = pdf_table_pages.table_cells([table], {"numeric_only": False})
+    assert [(c["value"], c["columns"]) for c in cells][-2:] == [("4.29", ["EF"]), ("14.9 / 20.5", ["nAUC (%) / FH (%)"])]
+
+    def whole(*body):
+        t = {**table, "rows": [table["rows"][0], *body, table["rows"][1]]}
+        return pdf_table_pages.stacked(t) == [t]
+
+    # A row of repeated words, a heading said again, a row with a number, a row whose label is a
+    # number and a line of names with no numbers under it stay rows of the one table.
+    assert whole(row("Large", "n.a.", "n.a.")) and whole(row("Large", "OOM", "n.a."), row("XL", "OOM", "1.0"))
+    assert whole(row("Again", "EF (SFT)", "Other")) and whole(row("Large", "failed", "2.0")) and whole(row("2024", "A", "B"))
+    assert whole(row("Names", "A", "B"), row("group", "", "")) and whole(row("One", "x"))

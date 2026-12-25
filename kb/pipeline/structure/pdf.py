@@ -343,6 +343,37 @@ def read_prose(
     )
 
 
+STARTS_NUMBER = re.compile(r"^[-+\u2212\u00b1(<>~\u2264\u2265]*\d")
+
+
+def stacked(grid: dict[str, Any]) -> list[dict[str, Any]]:
+    """A frame can hold two tables, one above the other under one caption, each with its own line
+    of headings. Read as one table, the second line of headings is a row of the first, and the
+    values under it take the first table's headings. So a body row is the start of a new table when
+    it is a line of headings: every cell filled, none a number, the cells after the first unlike
+    each other and unlike anything else in their columns, and numbers both above and below it in
+    those columns. A row of one group name, and a row of "n.a." or other repeated words, is not one."""
+    rows = [[str(c) for c in row] for row in grid.get("rows") or []]
+    head = int(grid.get("header_rows") or 0)
+
+    def numbers(row: list[str]) -> bool:
+        return any(STARTS_NUMBER.match(c.strip()) for c in row[1:])
+
+    for r in range(head + 1, len(rows) - 1):
+        cells = [c.strip() for c in rows[r]]
+        rest = cells[1:]
+        names = len(rest) >= 2 and all(c and re.search(r"[^\W\d_]", c) and not STARTS_NUMBER.match(c) for c in cells)
+        if not names or len({c.lower() for c in rest}) < len(rest):
+            continue
+        said = {(i, row[i].strip().lower()) for k, row in enumerate(rows) if k != r for i in range(1, len(row))}
+        if any((i, c.lower()) in said for i, c in enumerate(rest, 1)):
+            continue
+        if any(numbers(row) for row in rows[head:r]) and numbers(rows[r + 1]):
+            first = {**grid, "rows": rows[:r]}
+            return [first, *stacked({**grid, "header_rows": 1, "rows": rows[r:]})]
+    return [grid]
+
+
 def table_name(text: str) -> str:
     """A table's name as its caption or label starts with it, to tell the same table in two files:
     "Table 1 | Statistics" and "TABLE 1." are both "table1". "" where the text names no table."""
@@ -374,7 +405,7 @@ def read_pdf(
         if grids is None:
             unread[f"{name} page {n}"] = "the table reader gave no answer"
             continue
-        for k, grid in enumerate(grids, 1):
+        for k, grid in enumerate([part for read in grids for part in stacked(read)], 1):
             if wanted and table_name(str(grid.get("label") or "")) not in wanted:
                 continue
             rows = [[str(c) for c in row] for row in grid.get("rows") or []]

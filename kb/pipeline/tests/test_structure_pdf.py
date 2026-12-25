@@ -435,3 +435,39 @@ def test_a_value_with_its_interval_under_it_is_one_cell():
         [word("n.s.", 60, 75, 19), word("(0.54)", 78, 100, 19)],
     ]
     assert pdf.runs("n.s. (0.54)", column) == [(60, 19, 100, 26)]
+
+
+def test_two_tables_stacked_in_one_frame_are_two_tables():
+    top = [["Initialization", "EF (SFT)", "EF (RL)"], ["Random", "3.1", "4.0"], ["ESM", "3.9", "4.8"]]
+    below = [
+        ["Training strategy", "EF", "nAUC (%) / FH (%)"],
+        ["SFT", "4.83", "17.2 / 23.2"],
+        ["GRPO", "4.29", "14.9 / 20.5"],
+    ]
+    parts = pdf.stacked({"label": "Table 3", "header_rows": 1, "rows": top + below})
+    assert [(p["header_rows"], p["rows"], p["label"]) for p in parts] == [(1, top, "Table 3"), (1, below, "Table 3")]
+    assert (
+        len(
+            pdf.stacked(
+                {"label": "", "header_rows": 1, "rows": top + below + [["Data", "Hits", "Rate"], ["A", "5", "0.5"]]}
+            )
+        )
+        == 3
+    )
+
+    def whole(*body):
+        grid = {"label": "", "header_rows": 1, "rows": [top[0], top[1], *body, top[2]]}
+        return pdf.stacked(grid) == [grid]
+
+    # A group name, words that repeat, a heading said again, a row with a number, and a line of
+    # names with no numbers under it or over it are all rows of the one table.
+    assert (
+        whole(["Protein models", "", ""])
+        and whole(["Large", "n.a.", "n.a."])
+        and whole(["Large", "OOM", "n.a."], ["XL", "OOM", "1.0"])
+    )
+    assert whole(["Again", "EF (SFT)", "Other"], ["x", "EF (SFT)", "1"]) and whole(["Large", "failed", "2.0"])
+    assert whole(["Names", "A", "B"], ["group", "", ""])
+    assert pdf.stacked(
+        {"label": "", "header_rows": 1, "rows": [top[0], ["Names", "A", "B"], ["x", "1", "2"], ["y", "3", "4"]]}
+    )[0]["rows"][1] == ["Names", "A", "B"]
