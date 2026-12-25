@@ -288,3 +288,27 @@ def test_a_sheet_is_read_up_to_the_row_at_which_it_is_full(tmp_path, monkeypatch
     monkeypatch.setitem(sys.modules, "xlrd", fake_xlrd(old))
     ((table, cells, _),) = list(grid.xls_tables(tmp_path / "old.xls", "old.xls", most=5))
     assert table["rows_from_not_read"] == 4 and len(cells) == 6
+
+
+def test_a_sheet_of_tables_under_one_another_gives_each_its_own_header(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Figure 4"
+    for line in (["Method", "0-20% VAF", "20-40% VAF", None], ["VarNet", 0.5, 0.6, None], ["DeepSom", 0.4, 0.7, None], [],
+                 ["Fig 4b", None, None, None], ["Method", "Purity 50%", "Purity 90%", "Full set"], ["VarNet", 0.3, 0.8, 0.77],
+                 ["DeepSom", "NA", "NA", "NA"], ["Mutect", 0.2, 0.9, 0.58], [], ["Values are AUPRC", None, None, None]):  # fmt: skip
+        ws.append(line)
+    wb.save(tmp_path / "s.xlsx")
+    (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"path": "s.xlsx", "sha256": "x"}]}))
+    _, rows = grid.run(tmp_path, "10.0000/blocks")
+    at = {r["locator"]["cell"]: r for r in rows}
+    # The first table is as it was; the second has its own header rows, and its cells say so.
+    assert at["B2"]["column_headers"] == ["0-20% VAF"] and "block" not in at["B2"] and at["B1"]["role"] == "header"
+    assert at["B7"]["column_headers"] == ["", "Purity 50%"] and at["D9"]["column_headers"] == ["", "Full set"]
+    assert at["B6"]["role"] == "header" and at["A5"]["role"] == "header" and {at[c]["block"] for c in ("A5", "B6", "D7", "D9")} == {2}
+    # A row of words between rows of numbers with no empty row before it, and a note after an
+    # empty row with no numbers under it, start nothing.
+    assert at["B8"]["role"] == "data" and at["B8"]["column_headers"] == ["", "Purity 50%"] and at["A11"].get("block") == 2
+    assert at["A11"]["role"] != "header"
