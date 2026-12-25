@@ -31,6 +31,8 @@ def pvalues(text):
     out = [(float(m.group(1)), -int(m.group(3))) for m in PVAL.finditer(text)]
     for m in re.finditer(r"\b0\.0\d+\b", text):  # a plain decimal such as 0.00003
         v = float(m.group())
+        if not v:
+            continue
         e = math.floor(math.log10(v))
         out.append((v / 10 ** e, e))
     return out

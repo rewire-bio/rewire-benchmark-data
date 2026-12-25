@@ -171,3 +171,7 @@ def test_adapt_pipeline(tmp_path, capsys):
     assert rows[0]["fields"]["metric"] == "f1 ; micro ; F1 ; BERT ; F1" and "CoNLL 2003" in rows[0]["fields"]["test_dataset"]
     assert rows[0]["raw"] == "F1 ; F1 ; " and rows[2]["fields"]["metric"] == " ;  ;  ; "
     assert adapt_pipeline.rows(str(root), "metalead", "p2") is None
+
+
+def test_gwas_p_value_printed_as_zero_is_skipped():
+    assert gwas.pvalues("0.000 and 0.002") == [(2.0, -3)]
