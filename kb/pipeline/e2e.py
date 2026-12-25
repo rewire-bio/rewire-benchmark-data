@@ -27,15 +27,22 @@ all cells were extracted and recorded. The target is 0.90.
 
 A measurement a paper prints twice, in a figure and in a table or the text, is two gold cells and
 one result:
-`twins` counts it once, by the copy that got furthest. `PIPELINE_SCORE_STORE_GRAIN=1` scores as
-before both rules (store system only, every copy counted), to put old and new side by side.
+`twins` counts it once, by the copy that got furthest. The measure counts too when it is the one
+the gold says the cell prints (`as_measured`), and a result right up to the last step that is not
+compared by design is set aside, out of the cells scored (`set_aside`).
+
+Three scorings are reported side by side: `PIPELINE_SCORE_STORE_GRAIN=1` is the original (store
+system and measure only, every copy counted); `PIPELINE_SCORE_STORE_MEASURE=1` adds the system
+rules and the twins; the default adds the measure rule and the setting aside.
 """
 
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import os
+import re
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -48,7 +55,9 @@ from kb.pipeline.stages.extract import GOLD, extractor, gold_papers, gold_paths,
 STEPS = ("extracted", "recorded", "linked", "metric", "ready")
 DIRECTED = ("higher", "lower")
 # Over the cells scored (STEPS), the checkable cells with no direction, and every primary cell (all_*).
-COUNTS = ("cells", *STEPS, "undirected", "all_cells", "all_extracted", "all_recorded")
+COUNTS = (
+    "cells", *STEPS, "undirected", "all_cells", "all_extracted", "all_recorded", "printed_twice", "set_aside"
+)  # fmt: skip
 
 # cell id -> {"system": canonical id, "status": "existing" | "new", and when the store's results
 # there agree: "metric", "direction", "unit"}
@@ -65,6 +74,23 @@ def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def store_grain() -> bool:
     return os.environ.get("PIPELINE_SCORE_STORE_GRAIN", "").lower() in ("1", "on", "true")
+
+
+def store_measure() -> bool:
+    """Whether the measure is scored against the store's concept only, and results set aside as
+    not comparable count as lost: the scoring before `as_measured`."""
+    return store_grain() or os.environ.get("PIPELINE_SCORE_STORE_MEASURE", "").lower() in ("1", "on", "true")
+
+
+def as_measured(metric: str | None, cell: dict[str, Any], concept: Callable[[str], set[str]] | None) -> bool:
+    """Whether the written metric is the measure the gold says the cell prints: the concept the gold
+    gives it, or a concept the vocabulary finds named in the gold's printed name of it (`measures`). The store's concept
+    can be a reading of the paper (recall, for what the paper prints as per-class accuracy)."""
+    sem = cell.get("semantic") or {}
+    if not metric or store_measure():
+        return False
+    printed = sem.get("metric_printed") or ""
+    return metric == sem.get("metric_concept") or bool(concept and printed.strip() and metric in concept(printed))
 
 
 def names_of(record: dict[str, Any]) -> list[str]:
@@ -145,6 +171,7 @@ def trace_paper(
     ready: Callable[[Any, list[dict[str, Any]]], dict[str, Any]],
     paths: dict[str, str],
     truths: Truths,
+    concept: Callable[[str], set[str]] | None = None,
 ) -> dict[str, Any]:
     """Counts of cells passing each step, cumulatively, for one paper, and under "losses" how many
     scored cells each step lost with examples (truth and what the run wrote) to read the cause from."""
@@ -202,7 +229,8 @@ def trace_paper(
             entry["lost"] = ("linked", seen)
             continue
         entry["passed"] = 3
-        if metric != truth.get("metric") and metric not in (truth.get("metric_close") or []):
+        stored = metric == truth.get("metric") or metric in (truth.get("metric_close") or [])
+        if not stored and not as_measured(metric, cell, concept):
             entry["lost"] = ("metric", seen)
             continue
         entry["passed"] = 4
@@ -212,6 +240,9 @@ def trace_paper(
         else:
             lacking = [f for f, n in (check.get("lacking") or {}).items() if n]
             entry["lost"] = ("ready", {**seen, "lacking": lacking})
+            # Right so far and lacking nothing: a measure that is not compared by design (a count
+            # of outcomes has no better direction). Neither a loss nor a success.
+            entry["aside"] = not lacking and not store_measure()
     counts = dict.fromkeys(COUNTS, 0)
     losses: dict[str, Any] = {}
     kept = traced if store_grain() else twins(traced)
@@ -221,6 +252,9 @@ def trace_paper(
         counts["all_extracted"] += entry["reached"] >= 1
         counts["all_recorded"] += entry["reached"] >= 2
         if not entry["scored"]:
+            continue
+        if entry.get("aside"):
+            counts["set_aside"] += 1
             continue
         counts["cells"] += 1
         for depth, step in enumerate(STEPS, start=1):
@@ -290,6 +324,30 @@ def store_truths(store: Any, rows: list[dict[str, Any]], paper: str) -> Truths: 
     return legacy.module("link_benchmark").cell_truth(store, rows, paper, support_of(store))
 
 
+def measures(vocab: Any, printed: str) -> set[str]:
+    """The metric concepts a printed name of a measure names. The gold prints the header as the
+    paper has it, so the name comes with a qualifier ("Accuracy at | 50% Pairs", "L2 AUROC"), in a
+    sentence ("Pearson Correlations of ... estimates by method") or misspelt as the sheet has it
+    ("accurracy"): the concept of the whole name, and of every vocabulary label that stands in it
+    as words, with a word one slip away from a label read as that label and a plural as its singular."""
+    labels = [label for label in vocab.metrics if " " not in label and len(label) >= 6]
+    words = []
+    for word in re.findall(r"[^\W_]+|[\W_]+", printed):
+        near = difflib.get_close_matches(word.casefold(), labels, n=1, cutoff=0.9) if len(word) >= 6 else []
+        words.append(near[0] if near and word.casefold() not in vocab.metrics else word)
+    spelt = "".join(words)
+    single = re.sub(r"\b(\w{4,}[^\Ws])s\b", r"\1", spelt)  # "F1 scores", "Pearson correlations"
+    whole = vocab.heading(printed)
+    found = {*vocab.caption_metrics(spelt).values(), *vocab.caption_metrics(single).values()}
+    return {*([whole] if whole else []), *found}
+
+
+@cache
+def printed_measure() -> Callable[[str], set[str]]:  # pragma: no cover - loads the vocabulary; tests pass their own
+    vocab = legacy.file("intake/records.py", "kb_intake_records").Vocab()
+    return lambda printed: measures(vocab, printed)
+
+
 def share(n: int, d: int) -> float | None:
     return round(n / d, 4) if d else None
 
@@ -320,6 +378,7 @@ def score(
     store: Any = None,
     gold_dir: Path = GOLD,
     truths: Callable[[Any, list[dict[str, Any]], str], Truths] = store_truths,
+    concept: Callable[[str], set[str]] | None = None,
 ) -> dict[str, Any] | None:
     """The end-to-end score over the dev gold papers among `works` that have extract and records outputs.
 
@@ -340,6 +399,7 @@ def score(
         source = json.loads((gold_dir / paper / "metadata.json").read_text())["source_id"]
         key = store.paper_of.get(source, source)
         per_paper[work.work_id] = trace_paper(
-            work, extraction, batch, gold_rows, items, store, ready, gold_paths(paper), truths(store, gold_rows, key)
-        )
+            work, extraction, batch, gold_rows, items, store, ready, gold_paths(paper), truths(store, gold_rows, key),
+            concept if concept is not None else printed_measure(),
+        )  # fmt: skip
     return summarise(per_paper) if per_paper else None

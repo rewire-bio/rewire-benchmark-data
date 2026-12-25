@@ -144,6 +144,7 @@ def test_a_cell_counts_only_when_every_stage_got_it_right():
         "all_extracted": 2,
         "all_recorded": 2,
         "printed_twice": 0,
+        "set_aside": 0,
     }
     not_ready = trace(ok=lambda v, r: {"ready": 0, "lacking": {"unit": 1, "origin": 0}})
     assert not_ready["ready"] == 0 and not_ready["linked"] == 1
@@ -315,3 +316,40 @@ def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypat
     monkeypatch.setenv("PIPELINE_SCORE_STORE_GRAIN", "1")
     every = counts(gold)
     assert every["printed_twice"] == 0 and every["cells"] == 3 and every["extracted"] == 2
+
+
+def test_the_measure_the_gold_prints_counts_and_a_result_not_compared_by_design_is_set_aside(monkeypatch):
+    # the store says the cell is a recall; the paper and the gold print accuracy, and so did the run
+    truths = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "recall"}}
+    records = [r.model_dump() for r in BATCH.records]
+    records[2] = {**records[2], "attributes": {**records[2]["attributes"], "metric": "accuracy"}}
+    batch = RecordBatch(work_id="w", records=records)
+    printed = [{**GOLD[0], "semantic": {"metric_printed": "Acc."}}, *GOLD[1:]]
+    named = [{**GOLD[0], "semantic": {"metric_concept": "accuracy"}}, *GOLD[1:]]
+    vocabulary = {"Acc.": {"accuracy"}, "F1": {"f1-score"}}.get
+
+    def metric(rows, concept=None):
+        counts = e2e.trace_paper(make_work(), EXTRACTION, batch, rows, items(), FakeStore(), ready, {}, truths, concept)
+        return counts["metric"]
+
+    assert metric(GOLD) == 0 and metric(printed) == 0  # no measure printed; no vocabulary to read it with
+    assert metric(printed, vocabulary) == 1 and metric(named) == 1
+    assert metric([{**GOLD[0], "semantic": {"metric_printed": "F1"}}, *GOLD[1:]], vocabulary) == 0
+    # a result right up to the last step and lacking nothing is not compared by design
+    aside = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
+    assert (aside["set_aside"], aside["cells"], aside["metric"], aside["ready"]) == (1, 1, 0, 0)
+    assert "ready" not in aside["losses"]
+    monkeypatch.setenv("PIPELINE_SCORE_STORE_MEASURE", "1")
+    assert metric(printed, vocabulary) == 0
+    before = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
+    assert (before["set_aside"], before["cells"], before["metric"], before["ready"]) == (0, 2, 1, 0)
+
+
+def test_the_measures_a_printed_name_holds_are_read_with_the_vocabulary():
+    w = legacy.file("intake/records.py", "kb_intake_records")
+    vocab = w.Vocab()
+    assert e2e.measures(vocab, "accurracy") == {"accuracy"}  # the sheet's own misspelling
+    assert e2e.measures(vocab, "Accuracy at | 50% Pairs") == {"accuracy"}
+    assert "pearson-correlation" in e2e.measures(vocab, "Pearson Correlations of tumor-only vs tumor-normal estimates")
+    assert e2e.measures(vocab, "F1 scores") == {"f1-score"} and e2e.measures(vocab, "L2 AUROC") == {"auroc"}
+    assert e2e.measures(vocab, "unreported") == set() and e2e.measures(vocab, "Epitope Recovery Records (%)") == set()
