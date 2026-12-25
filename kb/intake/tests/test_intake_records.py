@@ -22,6 +22,7 @@ def test_numeric_reads_the_whole_printed_value():
         "0.81 (SD 0.02)": ("0.81", False), "5 (n = 8)": ("5", False),
         # a footnote letter after the percent sign
         "16%b (13%\u201320%)": ("16", True),
+        "0.302 (\u00b1 0.003)": ("0.302", False),
     }
     for printed, want in cases.items():
         assert records.numeric(printed) == want, printed

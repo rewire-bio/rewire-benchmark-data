@@ -257,6 +257,6 @@ def test_a_column_of_values_with_intervals_is_not_a_label_column():
     assert pdf_table_pages.label_columns(tables[0]) == set()
     cells = pdf_table_pages.table_cells(tables, {**pdf_table_pages.DEFAULTS})
     assert [(c["value"], c["row"]) for c in cells[:2]] == [("39% (36%\u201343%)", ["WGBS"]), ("328/833", ["WGBS"])]
-    for text, number in (("39%(36%\u201343%)", True), ("16%b(13%\u201320%)", True), ("BF16", False), ("FP8(E4M3)", False),
+    for text, number in (("39%(36%\u201343%)", True), ("16%b(13%\u201320%)", True), ("0.302(\u00b10.003)", True), ("BF16", False), ("FP8(E4M3)", False),
                          ("(0.88\u20131.00)", False), ("1\u20133", False)):
         assert bool(pdf_rules.NUMERIC.match(text)) is number, text
