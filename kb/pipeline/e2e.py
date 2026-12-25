@@ -8,8 +8,10 @@ traced through the stages:
     recorded    that value became a result record (attributes.extraction_id)
     linked      the record's evaluation names the right system: the one the current store gives
                 the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
-                supports that system, a new system the writer made (with no configuration_of
-                parent, or one the writer also made)
+                supports that system, a new system the writer made, named for it. Where the
+                store's record is coarser than the table or names something the table does not
+                print (one record for a paper's three classifiers, the harness for a table of
+                models), the system the gold says the cell prints counts too (`as_printed`)
     metric      the result's metric is the one the store gives the cell, or one the vocabulary
                 links as close to it (cell_truth "metric_close")
     ready       the result is comparison-ready (kb/compare: metric, direction, unit, system,
@@ -22,12 +24,17 @@ share of them that pass every step, and each step's share of them is reported, s
 that loses most cells is the one to fix. The other cells are reported beside it ("not in the
 store", and "undirected" for cells the store holds with no metric direction), with how many of
 all cells were extracted and recorded. The target is 0.90.
+
+A measurement a paper prints twice, in a figure and in a table, is two gold cells and one result:
+`twins` counts it once, by the copy that got furthest. `PIPELINE_SCORE_STORE_GRAIN=1` scores as
+before both rules (store system only, every copy counted), to put old and new side by side.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import os
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -55,10 +62,39 @@ def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for r in rows if r.get("category") in kept and not r.get("unresolved")]
 
 
-def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made: set[str]) -> bool:
+def store_grain() -> bool:
+    return os.environ.get("PIPELINE_SCORE_STORE_GRAIN", "").lower() in ("1", "on", "true")
+
+
+def names_of(record: dict[str, Any]) -> list[str]:
+    a = record.get("attributes") or {}
+    names = [record.get("name"), a.get("reported_name"), a.get("reported_configuration"), *(a.get("aliases") or [])]
+    return [n for n in names if n]
+
+
+def as_printed(view: Any, target: dict[str, Any], truth: dict[str, Any], printed: str | None) -> bool:
+    """Whether the written system is the one the gold says the cell prints, where the store's
+    record for the cell goes by no such name: word for word one of the written record's names.
+    Where the store's record is named as printed, only that record (or a new one for it) is right."""
+    tokens = legacy.module("link_store").tokens
+    want = set(tokens(printed or ""))
+    if not want or store_grain():
+        return False
+
+    def named(record: dict[str, Any]) -> bool:
+        return any(set(tokens(n)) == want for n in names_of(record))
+
+    return not named(view.records.get(truth["system"]) or {}) and named(target)
+
+
+def linked(
+    view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made: set[str], printed: str | None = None
+) -> bool:
     """Whether the system record a result's evaluation links to is the right one for the cell."""
     if target is None:
         return False
+    if as_printed(view, target, truth, printed):
+        return True
     if truth["status"] == "new":
         parents = [link["target_id"] for link in target.get("links") or [] if link["relation"] == "configuration_of"]
         if target["id"] not in made:
@@ -66,8 +102,12 @@ def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made
         if all(p in made for p in parents):
             return names_agree(view, [target, *(view.records.get(p) or {} for p in parents)], truth["system"])
         # A new system hung under a record the store already holds ("VarNet-T" under VarNet) is the
-        # new system when its own name says so; the family's name alone does not count for it.
-        return names_agree(view, [target], truth["system"])
+        # new system when its own name says so and the store's name for it holds the family's:
+        # "Protenix (Glide_SP)" under Protenix is not Glide. The family's name alone does not count.
+        squash = legacy.module("link_benchmark").squash
+        wanted = [squash(n) for n in names_of(view.records.get(truth["system"]) or {})]
+        family = [squash(n) for p in parents for n in names_of(view.records.get(p) or {})]
+        return any(f and f in w for f in family for w in wanted) and names_agree(view, [target], truth["system"])
     return view.system(target) == truth["system"]
 
 
@@ -122,31 +162,28 @@ def trace_paper(
     made = {r["id"] for r in records if r["kind"] != "result"}
     view = copy.copy(store)
     view.records = {**store.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
-    counts = dict.fromkeys(COUNTS, 0)
-    losses: dict[str, Any] = {}
+    traced = []
     for cell in primary(gold_rows):
         truth = truths.get(cell["cell_id"])
-        if truth is not None and truth.get("direction") not in DIRECTED:
-            counts["undirected"] += 1
-            truth = None
-        counts["all_cells"] += 1
-        counts["cells"] += truth is not None
+        undirected = truth is not None and truth.get("direction") not in DIRECTED
+        entry: dict[str, Any] = {"cell": cell, "scored": truth is not None and not undirected, "undirected": undirected}
+        entry.update(reached=0, passed=0, lost=None)
+        traced.append(entry)
         pred = matched.get(cell["cell_id"])
         if pred is None:
             continue
-        counts["all_extracted"] += 1
-        counts["extracted"] += truth is not None
+        entry["reached"] = entry["passed"] = 1
         result = results.get(pred)
         if result is None:
             continue
-        counts["all_recorded"] += 1
-        if truth is None:
+        entry["reached"] = entry["passed"] = 2
+        if truth is None or undirected:
             continue
-        counts["recorded"] += 1
         evaluation = view.link(result, "evaluation")
         system = view.link(evaluation, "system") if evaluation else None
         metric = (result.get("attributes") or {}).get("metric")
         written = by_pred.get(pred) or {}
+        printed = (cell.get("semantic") or {}).get("system_printed")
         seen = {
             "cell": cell["cell_id"],
             "value": written.get("value"),
@@ -155,25 +192,70 @@ def trace_paper(
             "truth_system": truth.get("system"),
             "truth_status": truth.get("status"),
             "truth_metric": truth.get("metric"),
+            "printed_system": printed,
             "got_system": (system or {}).get("id"),
             "got_system_name": (system or {}).get("name"),
             "got_metric": metric,
         }
-        if not linked(view, system, truth, made):
-            lose(losses, "linked", seen)
+        if not linked(view, system, truth, made, printed):
+            entry["lost"] = ("linked", seen)
             continue
-        counts["linked"] += 1
+        entry["passed"] = 3
         if metric != truth.get("metric") and metric not in (truth.get("metric_close") or []):
-            lose(losses, "metric", seen)
+            entry["lost"] = ("metric", seen)
             continue
-        counts["metric"] += 1
+        entry["passed"] = 4
         check = ready(view, [result])
         if check.get("ready"):
-            counts["ready"] += 1
+            entry["passed"] = 5
         else:
-            lose(losses, "ready", {**seen, "lacking": [f for f, n in (check.get("lacking") or {}).items() if n]})
+            lacking = [f for f, n in (check.get("lacking") or {}).items() if n]
+            entry["lost"] = ("ready", {**seen, "lacking": lacking})
+    counts = dict.fromkeys(COUNTS, 0)
+    losses: dict[str, Any] = {}
+    kept = traced if store_grain() else twins(traced)
+    for entry in kept:
+        counts["all_cells"] += 1
+        counts["undirected"] += entry["undirected"]
+        counts["all_extracted"] += entry["reached"] >= 1
+        counts["all_recorded"] += entry["reached"] >= 2
+        if not entry["scored"]:
+            continue
+        counts["cells"] += 1
+        for depth, step in enumerate(STEPS, start=1):
+            counts[step] += entry["passed"] >= depth
+        if entry["lost"]:
+            lose(losses, *entry["lost"])
+    counts["printed_twice"] = len(traced) - len(kept)
     counts["losses"] = losses  # type: ignore[assignment]
     return counts
+
+
+def twins(traced: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The traced cells with a measurement the paper prints twice counted once. Cells are one
+    measurement when the gold gives them the same printed value, system, data and metric and each
+    sits in another figure or table; two such cells in one table are two measurements, and so the
+    group is left as it is. Of the copies the one kept is a scored one, then the one that got furthest."""
+    legacy_squash = legacy.module("link_benchmark").squash
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for entry in traced:
+        cell = entry["cell"]
+        sem = cell.get("semantic") or {}
+        system = legacy_squash(sem.get("system_printed") or "")
+        measure = sem.get("metric_concept") or legacy_squash(sem.get("metric_printed") or "")
+        key = (
+            str(cell.get("printed_value", "")).strip(),
+            system,
+            legacy_squash(sem.get("dataset_printed") or ""),
+            measure,
+        )
+        groups.setdefault(key if system and key[0] else (id(entry),), []).append(entry)
+    dropped: set[int] = set()
+    for group in groups.values():
+        if len(group) > 1 and len({e["cell"].get("item_id") or e["cell"].get("item") for e in group}) == len(group):
+            best = max(group, key=lambda e: (e["scored"], e["passed"], e["reached"]))
+            dropped.update(id(e) for e in group if e is not best)
+    return [e for e in traced if id(e) not in dropped]
 
 
 LOSSES_KEPT = 25  # examples kept per paper and step; the counts are complete
