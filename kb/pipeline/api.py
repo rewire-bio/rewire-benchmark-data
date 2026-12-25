@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from kb.pipeline.serve import MAX_PAGE, PAGE, Derived, NotServed, page_of
+from kb.pipeline.tables import Tables
 
 Operation = Callable[..., dict[str, Any]]
 WORK_FIELDS = ("work_id", "kind", "title", "year", "roles", "licences", "flags")
@@ -158,11 +159,12 @@ class Archive:
         return {**page, "files": rows}
 
 
-def operations(derived: Derived, archive: Archive) -> dict[str, Operation]:
+def operations(derived: Derived, archive: Archive, tables: Tables | None = None) -> dict[str, Operation]:
     """Every operation of the API by name. One call runs at a time: the search databases are single
     connections. The operations that return what archived files print are left out when `derived`
     was opened without the text (rule P13)."""
     found: dict[str, Operation] = {}
+    tables = tables or Tables(derived.root)
 
     def operation(call: Operation) -> Operation:
         found[call.__name__] = call
@@ -308,8 +310,32 @@ def operations(derived: Derived, archive: Archive) -> dict[str, Operation]:
         print the two together: for a system, the datasets and metrics it is reported with."""
         return served(derived.corpus_together, name, kind, limit)
 
+    # ------------------------------------------- every paper's tables at once (kb/pipeline/tables.py)
+
+    @operation
+    def tables_overview() -> dict[str, Any]:
+        """The table files beside each paper's stored outputs (value, link, fate, record, mention,
+        reading, member, data, comparison, row, paper): for each table, its columns, how many files
+        and rows it has over all papers and how many papers have it. They hold each work's current
+        output of each stage."""
+        return served(tables.overview)
+
+    @operation
+    def table_rows(table: str, work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
+        """Rows of one of those tables across every paper, read from the papers' own files: work_id
+        keeps one paper, text the rows where some field holds it. A list or object field is JSON text."""
+        return served(tables.rows, table, work_id, text, limit, offset)
+
     if not derived.text:
         return found
+
+    @operation
+    def query(sql: str, limit: int = PAGE) -> dict[str, Any]:
+        """One SELECT statement (DuckDB SQL) over those tables, for a question no other operation
+        answers: joins and counts across papers, such as
+        select dataset_printed, count(distinct work_id) from value group by 1 order by 2 desc.
+        Each table is a view named as in tables_overview; every column is text. At most 2,000 rows."""
+        return served(tables.query, sql, limit)
 
     # ----------------------------------------------------------- the corpus: private (rule L3)
 
