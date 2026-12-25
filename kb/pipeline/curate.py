@@ -37,6 +37,7 @@ COLUMNS = ("paper", "collected", "tables", "tables with records", "rows", "rows 
 Archive = Callable[[str, Path], dict[str, Any]]
 Run = Callable[[list[str]], int]
 Propose = Callable[[list[tuple[str, Any]], str, float], schema_mod.Schema | None]
+Same = Callable[[dict[str, list[dict[str, Any]]], list[tuple[str, str]], float], list[dict[str, Any]]]
 
 
 def requests(path: Path) -> list[str]:
@@ -148,6 +149,51 @@ def by_the_reader(papers: list[tuple[str, Any]], wanted: str, cap_usd: float) ->
     return propose.propose(papers, step.runner(*agent, legacy.KB / "experiments/.cache/agent", cap_usd), wanted)
 
 
+def said_by_the_reader(
+    kinds: dict[str, list[dict[str, Any]]], defined: list[tuple[str, str]], cap_usd: float
+) -> list[dict[str, Any]]:
+    """The names that denote one thing, said by the agent that reads tables (PIPELINE_ROWS)."""
+    from kb.pipeline import legacy
+    from kb.pipeline.agent import same, step
+    from kb.pipeline.stages import rows
+
+    agent = rows.chosen()
+    if agent is None:
+        return []
+    return same.groups(kinds, defined, step.runner(*agent, legacy.KB / "experiments/.cache/agent", cap_usd))
+
+
+def defined_in(
+    root: Path, collected: list[dict[str, Any]], kinds: dict[str, list[dict[str, Any]]]
+) -> list[tuple[str, str]]:
+    """The short forms the collected papers spell out, kept when the short or the long form is a name."""
+    from kb.pipeline.agent.blocks import squash
+    from kb.pipeline.mentions import abbreviations
+    from kb.pipeline.store import Store
+
+    held = {squash(n["name"]) for names in kinds.values() for n in names}
+    stored, found = Store(root), set()
+    for paper in collected:
+        env = stored.newest("structure", paper["work_id"]) if paper["status"] == "archived" else None
+        for passage in env.payload["document"]["passages"] if env is not None and env.status == "ok" else []:
+            found |= {p for p in abbreviations(passage["text"]) if squash(p[0]) in held or squash(p[1]) in held}
+    return sorted(found)
+
+
+def same_names(
+    out: Path, schema: schema_mod.Schema, rows: list[Any], collected: list[dict[str, Any]], same: Same, cap_usd: float
+) -> list[dict[str, Any]]:
+    """The groups of names that are one entity: `<out>/same-names.json`, kept when it is there (a
+    person may have edited it), else said by one session over the names the rows hold."""
+    path = out / "same-names.json"
+    if path.is_file():
+        return json.loads(path.read_text())
+    kinds = database.names(schema, rows)
+    groups = same(kinds, defined_in(out / "root", collected, kinds), cap_usd) if kinds else []
+    path.write_text(json.dumps(groups, indent=1, ensure_ascii=False) + "\n")
+    return groups
+
+
 def proposed(
     out: Path, collected: list[dict[str, Any]], run: Run, wanted: str, propose: Propose, cap_usd: float
 ) -> Path:
@@ -176,7 +222,7 @@ def proposed(
 
 def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
-           propose: Propose = by_the_reader) -> dict[str, Any]:  # fmt: skip
+           propose: Propose = by_the_reader, same: Same = said_by_the_reader) -> dict[str, Any]:  # fmt: skip
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
@@ -190,9 +236,14 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
              "--all", "--schema", str(schema_file), "--schema-only", "--text", "--workers", str(workers),
              "--cap-usd", str(cap_usd)])  # fmt: skip
     rows = database.stored_rows(root, sha)
-    held = database.write(schema, rows, out / f"{schema.name}.sqlite")
+    groups = same_names(out, schema, rows, collected, same, cap_usd)
+    held = database.write(schema, rows, out / f"{schema.name}.sqlite", groups)
     database.export(rows, out / "rows")
     text = report(collected, latest_report(root), held, out)
+    if groups:
+        joined = sum(len(g["names"]) for g in groups)
+        text += f"\n{joined} names were joined into {len(groups)} entities (same-names.json, which you can edit):\n\n"
+        text += "".join(f"- {g['kind']}: {' = '.join(g['names'])}. {g.get('why', '')}".rstrip() + "\n" for g in groups)
     (out / "report.md").write_text(text)
     return {"database": str(out / f"{schema.name}.sqlite"), "report": str(out / "report.md"),
             "schema": str(schema_file), **held,

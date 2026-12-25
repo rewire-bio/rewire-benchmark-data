@@ -273,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
     base.add_argument("--out", type=Path, required=True, help="the SQLite file to write")
     base.add_argument("--rows", type=Path, help="also write one JSONL file of rows per paper to this folder")
+    base.add_argument("--same", type=Path, help="a file of names that are one entity (curate's same-names.json)")
     run = sub.choices["run"]
     run.add_argument("--schema", type=Path, help="a schema file: adds the rows stage, which fills its tables")
     run.add_argument(
@@ -370,7 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "database":
         schema, sha = schema_mod.load(args.schema)
         papers = database.stored_rows(args.root, sha)
-        held = database.write(schema, papers, args.out)
+        same = json.loads(args.same.read_text()) if args.same else []
+        held = database.write(schema, papers, args.out, same)
         if args.rows:
             database.export(papers, args.rows)
         print(json.dumps(held))
