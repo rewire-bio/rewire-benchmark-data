@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -335,6 +336,16 @@ def printed_in(document_tables: list[Table], passages: list[Any]) -> Callable[[s
         )
 
     return where
+
+
+def whole(sheet: blocks.Sheet, passages: list[Any]) -> blocks.Sheet:
+    """The sheet with its whole caption. A table read from a PDF can hold only the first line of
+    its caption, with the full sentence stored as a passage that begins with that line; the rest
+    often names what the table measures."""
+    start = flat(sheet.caption)
+    longer = (p.text for p in passages if start and len(flat(p.text)) > len(start) and flat(p.text).startswith(start))
+    full = next(longer, "")
+    return replace(sheet, caption=full) if full else sheet
 
 
 def origin_of(records: list[ExtractedValue]) -> Literal["figure", "text", "table"]:
