@@ -81,12 +81,45 @@ def entities(
     return found
 
 
+PLACES = 3  # tables a name is shown in
+BESIDE = 6  # names listed with it, of each kind, in one table
+
+
+def seen(schema: Schema, papers: list[Rows]) -> dict[tuple[str, str], list[str]]:
+    """{(kind, squashed name): where the name is printed}, a line for each of its first tables: the
+    paper, what the table holds as its reader put it, the names of other kinds in the name's own
+    rows and the other names of its kind in the table."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for paper in papers:
+        what = {fit.table: fit.what for fit in paper.fits}
+        tables: dict[str, list[dict[str, str]]] = {}
+        for row in paper.rows:
+            held = {kind_of(schema, row.table, f): v.value for f, v in row.fields.items() if squash(v.value)}
+            tables.setdefault(row.source_table, []).append({k: v for k, v in held.items() if k})
+        for table, rows in sorted(tables.items()):
+            for kind in sorted({k for row in rows for k in row}):
+                for name in dict.fromkeys(row[kind] for row in rows if kind in row):
+                    mine = [row for row in rows if row.get(kind) == name]
+                    parts = [f"in {paper.work_id}, table {table}" + (f" ({what[table]})" if what.get(table) else "")]
+                    for other in sorted({k for row in mine for k in row} - {kind}):
+                        listed = list(dict.fromkeys(row[other] for row in mine if other in row))
+                        parts.append(f"its rows have {other} {', '.join(listed[:BESIDE])}")
+                    rest = list(dict.fromkeys(row[kind] for row in rows if row.get(kind, name) != name))
+                    parts += [f"other {kind} names in the table: {', '.join(rest[:BESIDE])}"] if rest else []
+                    lines = out.setdefault((kind, squash(name)), [])
+                    lines += ["; ".join(parts)] if len(lines) < PLACES else []
+    return out
+
+
 def names(schema: Schema, papers: list[Rows]) -> dict[str, list[dict[str, Any]]]:
-    """{kind: [{"name", "papers", "rows"}]}, the most printed first: what a naming session is shown."""
+    """{kind: [{"name", "papers", "rows", "seen"}]}, the most printed first: what a naming session is shown."""
     out: dict[str, list[dict[str, Any]]] = {}
-    for (kind, _), entry in entities(schema, papers).items():
+    places = seen(schema, papers)
+    for (kind, key), entry in entities(schema, papers).items():
         rows = sum(entry["printed"].values())
-        out.setdefault(kind, []).append({"name": entry["name"], "papers": len(entry["papers"]), "rows": rows})
+        out.setdefault(kind, []).append(
+            {"name": entry["name"], "papers": len(entry["papers"]), "rows": rows, "seen": places.get((kind, key), [])}
+        )
     for listed in out.values():
         listed.sort(key=lambda n: (-n["rows"], n["name"]))
     return out

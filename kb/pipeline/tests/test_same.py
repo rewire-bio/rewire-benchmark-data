@@ -9,10 +9,9 @@ from pathlib import Path
 from kb.pipeline import cli, curate, database
 from kb.pipeline import schema as schema_mod
 from kb.pipeline.agent import same, step
-from kb.pipeline.agent.harness import Runner
-from kb.pipeline.contracts import Envelope, Rows
+from kb.pipeline.contracts import Envelope, Fit, Rows
 from kb.pipeline.store import Store
-from kb.pipeline.tests.test_agent import plain_server, result, scripted
+from kb.pipeline.tests.test_agent import plain_server
 from kb.pipeline.tests.test_curate import fetched, read_as
 from kb.pipeline.tests.test_rows import SCHEMA, a_row, table_and_document
 
@@ -35,37 +34,127 @@ def papers_of(sha: str) -> list[Rows]:
     ]
 
 
-def test_a_group_is_names_of_one_kind_as_listed_each_used_once() -> None:
-    def made(taken=(), **args):
-        return same.group_of({**GROUP, **args}, KINDS, set(taken))
+class Asked:
+    """A runner that answers each session from a table of {name: the listed names that are the same}."""
 
-    assert made() == {"kind": "tool", "names": ["Tool A", "TA"], "why": "TA is its short form"}
-    assert "no kind 'tools'; the kinds are dataset, tool" in made(kind="tools")
-    assert "names is a list" in made(names="Tool A")
-    assert "not listed under tool: Set F" in made(names=["Tool A", "Set F"])
-    assert "two or more different names" in made(names=["TA", "TA"])
-    assert "already in a group: TA" in made(taken=[("tool", "TA")])
-    text = same.shown(KINDS, [("TA", "Tool A")])
-    assert "## Kind: tool\n\n- Tool A (2 papers, 5 rows)" in text and text.endswith(
-        "## The papers define\n\n- TA: Tool A"
+    def __init__(self, same: dict[str, list[str]]):
+        self.same, self.tasks = same, []
+
+    def run(self, task) -> dict:
+        self.tasks.append(task)
+        name = task.prompt.splitlines()[1].removeprefix("Name: ")
+        return {"answers": [{"names": self.same[name], "why": f"as {name}"}] if name in self.same else []}
+
+
+def test_the_pairs_worth_asking_about_are_listed_by_code_in_a_fixed_order() -> None:
+    names = ["Tool A", "TA", "Tool A v2", "Other", "Tool Alpha (Smith et al., 2020)", "Alpha of Smith", "Otter", "12"]
+    kinds = {"tool": [{"name": n, "papers": 1, "rows": 1} for n in names], "dataset": KINDS["dataset"]}
+    found = same.candidates(kinds, [("OT", "Other")], {"tool": {"Otter": "k1", "12": "k1", "Other": "k2"}})
+    assert [(k, n) for k, n, _ in found] == [
+        ("tool", "12"), ("tool", "Alpha of Smith"), ("tool", "TA"), ("tool", "Tool A"),
+        ("tool", "Tool A v2"),
+    ]  # fmt: skip
+    beside = {n: b for _, n, b in found}
+    assert beside["12"] == ["Otter"]  # the knowledge base counts the two under one name
+    assert beside["Alpha of Smith"] == ["Tool Alpha (Smith et al., 2020)"]  # a word few names hold
+    assert beside["TA"] == ["Tool A", "Tool A v2", "Tool Alpha (Smith et al., 2020)"]  # the initials of the words
+    assert beside["Tool A"] == ["Tool A v2", "Tool Alpha (Smith et al., 2020)"]  # every word of one is in the other
+    assert same.candidates({"tool": [*kinds["tool"][3:4], {"name": "OT"}, {"name": "()"}]}, [("OT", "Other")], {}) == [
+        ("tool", "OT", ["Other"])  # a paper defines the short form; a name with no letter is beside nothing
+    ]
+    cited = [
+        {"name": n} for n in ["ABC (Smith et al., 2020)", "Long Name (Smith et al., 2020)*", "Zed [7]", "Yon (2020b)"]
+    ]
+    assert same.candidates({"tool": cited}, [], {}) == [
+        ("tool", "ABC (Smith et al., 2020)", ["Long Name (Smith et al., 2020)*"])  # the same citation ends both
+    ]
+    short = [{"name": n} for n in ["Acc", "Accuracy", "accuracies", "Rec.", "R", "Xyz"]]
+    assert [(n, b) for _, n, b in same.candidates({"metric": short}, [], {})] == [
+        ("Acc", ["Accuracy", "accuracies"]), ("Accuracy", ["accuracies"]), ("R", ["Rec."]),
+    ]  # fmt: skip
+
+
+def test_a_name_is_put_beside_its_candidates_and_the_answer_names_only_those() -> None:
+    import asyncio
+
+    made = same.task("tool", "TA", ["Tool A", "Tool A v2"], ["a paper defines TA as Tool A"])
+    assert made.prompt == (
+        "Kind: tool\nName: TA\n\nNames it might be the same as:\n- Tool A\n- Tool A v2\n\n"
+        "What is known about these names:\n- a paper defines TA as Tool A"
     )
-    assert "define" not in same.shown(KINDS, [])
+    assert "known" not in same.task("tool", "TA", ["Tool A"], []).prompt
+    assert same.task("tool", "TA", ["Tool A"], [], ["TA: in a paper"]).prompt.endswith(
+        "- Tool A\n\nWhere the names are printed:\n- TA: in a paper"
+    )
+
+    def call(**args) -> str:
+        return asyncio.run(made.tools[0].handler(args))["content"][0]["text"]
+
+    assert "not listed: Tool B" in call(names=["Tool A", "Tool B"], why="")
+    assert "names is a list" in call(names="Tool A", why="") and made.answers == []
+    assert call(names=["Tool A", "Tool A"], why="short  form") == "Recorded."
+    assert call(names=[], why="none") == "Recorded." and made.answers == [{"names": [], "why": "none"}]
 
 
-def test_the_session_gives_its_groups_and_is_not_asked_when_no_kind_has_two_names(tmp_path: Path) -> None:
-    script = [("same", {**GROUP, "names": ["Tool A", "Tool B"]}), ("same", GROUP), ("same", GROUP), ("done", {})]
-    seen: list = []
-    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=scripted(script, result(cost=0.0), seen))
-    assert same.groups(KINDS, [], runner) == [{**GROUP, "why": "TA is its short form"}]
-    assert [t.name for t in seen[0].mcp_servers["task"]["tools"]] == ["same", "done"]
-    never = Runner(tmp_path / "n", 0.0, "local", "glm-4.7-flash", query=lambda *a, **k: 1 / 0)
-    assert same.groups({"dataset": KINDS["dataset"]}, [], never) == []
+def test_the_names_said_to_be_the_same_are_closed_into_groups_under_the_most_printed() -> None:
+    names = [("Tool A", 5), ("TA", 2), ("Tool A v2", 1), ("Tool A (Smith, 2020)", 1)]
+    kinds = {"tool": [{"name": n, "papers": 1, "rows": r} for n, r in names], "dataset": KINDS["dataset"]}
+    runner = Asked({"TA": ["Tool A"], "Tool A": ["Tool A (Smith, 2020)"], "Tool A (Smith, 2020)": []})
+    found = same.groups(kinds, [("TA", "Tool A")], runner)
+    assert found == [{"kind": "tool", "names": ["Tool A", "TA", "Tool A (Smith, 2020)"], "why": "as TA"}]
+    asked = {t.prompt.splitlines()[1]: t.prompt for t in runner.tasks}
+    assert sorted(asked) == [
+        "Name: TA",
+        "Name: Tool A",
+        "Name: Tool A (Smith, 2020)",
+    ]  # "Tool A v2" comes last: none after it
+    assert "- a paper defines TA as Tool A" in asked["Name: TA"]
+    assert same.groups({"dataset": KINDS["dataset"]}, [], Asked({})) == []
+
+
+def test_a_knowledge_base_gives_candidates_and_evidence_through_the_read_api() -> None:
+    held = {
+        "Tool A": {
+            "key": "toola",
+            "papers": 7,
+            "long_forms": [],
+            "spellings": [{"text": "Tool A"}, {"text": "tool-a"}],
+        },
+        "TA": {"key": "toola", "papers": 3, "long_forms": [{"long": "Tool A"}], "spellings": []},
+        "Zed": {"key": ""},
+    }
+
+    class Base:
+        def call(self, operation: str, args: dict) -> dict:
+            assert operation == "corpus_name"
+            return held[args["name"]]  # a name it does not hold raises, as the operation does
+
+    kinds = {"tool": [{"name": n, "papers": 1, "rows": 1} for n in ["Tool A", "TA", "Zed", "Quux"]]}
+    keys, said = same.known_names(kinds, Base())
+    assert keys == {"tool": {"Tool A": "toola", "TA": "toola"}}
+    assert said == {
+        "TA": ["TA: printed in 3 papers there; papers spell it out as Tool A"],
+        "Tool A": ["Tool A: printed in 7 papers there; also written tool-a"],
+    }
+    assert same.known_names(kinds, None) == ({}, {})
+    runner = Asked({"TA": ["Tool A"]})
+    assert same.groups(kinds, [], runner, Base())[0]["names"] == ["Tool A", "TA"]
+    assert runner.tasks[0].prompt.endswith("- TA: printed in 3 papers there; papers spell it out as Tool A\n"
+                                           "- Tool A: printed in 7 papers there; also written tool-a")  # fmt: skip
 
 
 def test_the_database_holds_a_group_as_one_entity_under_its_first_name(tmp_path: Path) -> None:
     schema = schema_mod.Schema.model_validate(SCHEMA)
     papers = papers_of("0" * 64)
-    assert database.names(schema, papers)["tool"] == [
+    listed = database.names(schema, papers)["tool"]
+    assert listed[0]["seen"] == [
+        "in doi:10.1/a, table t1; its rows have dataset Set F; other tool names in the table: Tool A v2",
+        "in doi:10.1/b, table t1; other tool names in the table: TA",
+    ]
+    told = [p.model_copy(update={"fits": [Fit(table="t1", what="Scores of tools")]}) for p in papers] * 3
+    seen = database.seen(schema, told)[("tool", "toola")]
+    assert len(seen) == database.PLACES and seen[0].startswith("in doi:10.1/a, table t1 (Scores of tools); its rows")
+    assert [{k: v for k, v in n.items() if k != "seen"} for n in listed] == [
         {"name": "Tool A", "papers": 2, "rows": 2}, {"name": "TA", "papers": 1, "rows": 1},
         {"name": "Tool A v2", "papers": 1, "rows": 1},
     ]  # fmt: skip
@@ -138,7 +227,6 @@ def test_a_run_asks_once_which_names_are_one_thing_and_keeps_the_answer(tmp_path
     monkeypatch.delenv("PIPELINE_ROWS", raising=False)
     assert curate.said_by_the_reader(KINDS, [], 0.0) == []
     monkeypatch.setenv("PIPELINE_ROWS", "local:glm-4.7-flash")
-    made = Runner(tmp_path / "r", 0.0, "local", "glm-4.7-flash",
-                  query=scripted([("same", GROUP), ("done", {})], result(cost=0.0)))  # fmt: skip
+    made = Asked({"TA": ["Tool A"]})
     monkeypatch.setattr(step, "runner", lambda provider, model, cache, cap: made)
     assert curate.said_by_the_reader(KINDS, [], 0.0)[0]["names"] == ["Tool A", "TA"]
