@@ -7,11 +7,12 @@ shown the close candidates and picks one or none.
 """
 from __future__ import annotations
 
+import html
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-from . import net
+from . import net, sources
 from .llm import ModelUnavailable, SpendCapReached
 from .ids import norm_title, parse_request, title_similarity, work_id_for_doi
 
@@ -109,6 +110,9 @@ def arxiv_search(query: str, get=net.get, id_list: str | None = None) -> list[di
 
 
 def work_id(rec: dict) -> str | None:
+    for kind in ("acl", "pmlr"):  # proceedings ids are their own works: not every such paper has a DOI
+        if rec.get(kind) and not rec.get("doi"):
+            return f"{kind}:{rec[kind]}"
     if rec.get("doi"):
         wid = work_id_for_doi(rec["doi"])
         if not wid.startswith("arxiv:") or not rec.get("arxiv"):
@@ -258,6 +262,22 @@ def choose(request: str, recs: list[dict], llm=None) -> tuple[dict | None, str]:
     return None, f"none: best title match {best[0]:.2f} and no model to decide"
 
 
+META = re.compile(r"<meta\b[^>]*>", re.I)
+META_PART = re.compile(r"""\b(name|property|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I)
+
+
+def page_meta(url: str, get=net.get) -> dict[str, str]:
+    """The citation_* tags of a proceedings page ({"title", "pdf_url", ...}), which every such page carries."""
+    status, _, body, _ = get(url)
+    out: dict[str, str] = {}
+    for tag in META.findall(body.decode("utf-8", "replace")) if status == 200 else []:
+        parts = {m.group(1).lower(): next(g for g in m.groups()[1:] if g is not None) for m in META_PART.finditer(tag)}
+        name = parts.get("name") or parts.get("property") or ""
+        if name.startswith("citation_") and parts.get("content"):
+            out.setdefault(name.removeprefix("citation_"), " ".join(html.unescape(parts["content"]).split()))
+    return out
+
+
 def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
     """Metadata for a request that names an id. Always returns a record with the work_id."""
     rec = {"title": "", "work_id": req["work_id"], "via": ["request"]}
@@ -267,6 +287,12 @@ def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
     elif req["kind"] == "pmc":
         rec["pmcid"] = req["value"]
         hits = europepmc_search(f"PMCID:{req['value']}", get_json)
+    elif req["kind"] in ("acl", "pmlr"):
+        rec[req["kind"]] = req["value"]
+        meta, hits = page_meta(sources.page_of(rec), get), []
+        rec["title"] = meta.get("title", "")
+        if meta.get("pdf_url"):
+            rec["pdf_url"] = meta["pdf_url"].replace("http://", "https://", 1)
     else:
         rec["arxiv"] = req["value"]
         hits = europepmc_search(f'DOI:"10.48550/arxiv.{req["value"]}"', get_json)
