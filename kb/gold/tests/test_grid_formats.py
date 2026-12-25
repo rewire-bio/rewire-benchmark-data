@@ -306,9 +306,11 @@ def test_a_sheet_of_tables_under_one_another_gives_each_its_own_header(tmp_path)
     at = {r["locator"]["cell"]: r for r in rows}
     # The first table is as it was; the second has its own header rows, and its cells say so.
     assert at["B2"]["column_headers"] == ["0-20% VAF"] and "block" not in at["B2"] and at["B1"]["role"] == "header"
-    assert at["B7"]["column_headers"] == ["", "Purity 50%"] and at["D9"]["column_headers"] == ["", "Full set"]
+    assert at["B7"]["column_headers"] == ["Purity 50%"] and at["D9"]["column_headers"] == ["Full set"]
+    # A header row of one cell is the block's title and names its values as a row label.
+    assert at["B7"]["row_labels"] == ["Fig 4b", "VarNet"] and at["B2"]["row_labels"] == ["VarNet"]
     assert at["B6"]["role"] == "header" and at["A5"]["role"] == "header" and {at[c]["block"] for c in ("A5", "B6", "D7", "D9")} == {2}
     # A row of words between rows of numbers with no empty row before it, and a note after an
     # empty row with no numbers under it, start nothing.
-    assert at["B8"]["role"] == "data" and at["B8"]["column_headers"] == ["", "Purity 50%"] and at["A11"].get("block") == 2
+    assert at["B8"]["role"] == "data" and at["B8"]["column_headers"] == ["Purity 50%"] and at["A11"].get("block") == 2
     assert at["A11"]["role"] != "header"

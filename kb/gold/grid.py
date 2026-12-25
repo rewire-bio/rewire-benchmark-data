@@ -252,9 +252,12 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
         x = covered.get((r, c))
         return x["display"] if x else ""
 
+    # A header row of a later block that holds one cell is the block's title ("excl. human reads"
+    # over its own line of headings): it names every value of the block, as a block label does.
+    titles = {r for heads in later.values() for r in heads if len([c for c in cols if text_at(r, c).strip()]) == 1}
     current_block: list[str] = []
     for r in rows:
-        if r in block_rows:
+        if r in block_rows or r in titles:
             current_block = [text_at(r, c) for c in cols if text_at(r, c).strip()][:1]
         for c in cols:
             cell = grid.get((r, c))
@@ -262,7 +265,8 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
                 continue
             own = [sc for sc in inner_stubs if sc < c][-1:] or stub_cols
             cell["row_labels"] = list(current_block) + [text_at(r, sc) for sc in own]
-            cell["column_headers"] = [text_at(hr, c) for hr in (later[block_of[r]] if r in block_of else sorted(header_rows))]
+            heads = [hr for hr in later[block_of[r]] if hr not in titles] if r in block_of else sorted(header_rows)
+            cell["column_headers"] = [text_at(hr, c) for hr in heads]
     for n, start in enumerate(sorted(later), 2):
         for (r, _), cell in grid.items():
             if block_of.get(r) == start:
