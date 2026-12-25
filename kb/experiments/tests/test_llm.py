@@ -519,4 +519,8 @@ def test_a_second_line_of_headings_starts_a_new_table():
     # number and a line of names with no numbers under it stay rows of the one table.
     assert whole(row("Large", "n.a.", "n.a.")) and whole(row("Large", "OOM", "n.a."), row("XL", "OOM", "1.0"))
     assert whole(row("Again", "EF (SFT)", "Other")) and whole(row("Large", "failed", "2.0")) and whole(row("2024", "A", "B"))
-    assert whole(row("Names", "A", "B"), row("group", "", "")) and whole(row("One", "x"))
+    assert whole(row("Names", "A", "B"), row("group", "words", "only")) and whole(row("One", "x"))
+    settings = {"caption": "", "columns": columns, "rows": [
+        row("Layers", "12", "3 blocks"), row("Optimizer", "AdamW", "Used in training"),
+        row("Learning rate", "1e-4", "5 warm-up epochs"), row("Schedule", "cosine", "to zero")]}  # fmt: skip
+    assert pdf_table_pages.stacked(settings) == [settings]

@@ -449,7 +449,11 @@ def test_two_tables_stacked_in_one_frame_are_two_tables():
     assert (
         len(
             pdf.stacked(
-                {"label": "", "header_rows": 1, "rows": top + below + [["Data", "Hits", "Rate"], ["A", "5", "0.5"]]}
+                {
+                    "label": "",
+                    "header_rows": 1,
+                    "rows": top + below + [["Data", "Hits", "Rate"], ["A", "5", "0.5"], ["B", "7", "0.7"]],
+                }
             )
         )
         == 3
@@ -467,7 +471,12 @@ def test_two_tables_stacked_in_one_frame_are_two_tables():
         and whole(["Large", "OOM", "n.a."], ["XL", "OOM", "1.0"])
     )
     assert whole(["Again", "EF (SFT)", "Other"], ["x", "EF (SFT)", "1"]) and whole(["Large", "failed", "2.0"])
-    assert whole(["Names", "A", "B"], ["group", "", ""])
+    assert whole(["Names", "A", "B"], ["group", "words", "only"])
+    settings = [["Setting", "Value", "Note"], ["Layers", "12", "3 blocks"], ["Optimizer", "AdamW", "Used in training"],
+                ["Learning rate", "1e-4", "5 warm-up epochs"], ["Schedule", "cosine", "to zero"]]  # fmt: skip
+    assert pdf.stacked({"label": "", "header_rows": 1, "rows": settings}) == [
+        {"label": "", "header_rows": 1, "rows": settings}
+    ]
     assert pdf.stacked(
         {"label": "", "header_rows": 1, "rows": [top[0], ["Names", "A", "B"], ["x", "1", "2"], ["y", "3", "4"]]}
     )[0]["rows"][1] == ["Names", "A", "B"]
