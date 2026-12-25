@@ -45,6 +45,11 @@ def article_files(folder: Path) -> list[Path]:
     return markup or [p for p in main if p.suffix.lower() == ".pdf"]
 
 
+# Left out of an article's running text: what is no prose, tables (read by their own step), and a
+# formula's TeX source, which stands beside its printed form ("±" would read "±\pm").
+DROPPED = ("script", "style", "ref-list", "table-wrap", "table", "annotation", "annotation-xml")
+
+
 def article_text(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
         import pdfplumber
@@ -55,7 +60,7 @@ def article_text(path: Path) -> str:
     raw = path.read_bytes()
     tree = html.fromstring(raw) if path.suffix.lower() in (".html", ".htm") else etree.fromstring(raw)
     for el in tree.iter():
-        if isinstance(el.tag, str) and el.tag.split("}")[-1] in ("script", "style", "ref-list", "table-wrap", "table"):
+        if isinstance(el.tag, str) and el.tag.split("}")[-1] in DROPPED:
             el.clear(keep_tail=True)
     blocks = []
     for el in tree.iter():

@@ -178,8 +178,25 @@ def tag(el: Any) -> str:
     return el.tag.split("}")[-1] if isinstance(el.tag, str) else ""
 
 
+# A formula in markup holds what is printed and, beside it, the source it was typeset from
+# (<annotation encoding="application/x-tex">\pm</annotation>): read with it, "±" is "±\pm".
+SOURCE_OF_FORMULA = ("annotation", "annotation-xml")
+
+
+def printed(el: Any) -> Iterator[str]:
+    """The text of an element as printed: every text in it but a formula's source."""
+    if tag(el) in SOURCE_OF_FORMULA:
+        return
+    if el.text:
+        yield el.text
+    for child in el:
+        yield from printed(child)
+        if child.tail:
+            yield child.tail
+
+
 def text_of(el: Any) -> str:
-    return clean("".join(el.itertext())) if el is not None else ""
+    return clean("".join(printed(el))) if el is not None else ""
 
 
 def child(el: Any, *names: str) -> Any:
