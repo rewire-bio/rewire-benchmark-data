@@ -46,7 +46,9 @@ def fetched(request: str, folder: Path) -> dict:
     return manifest
 
 
-def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> None:
+def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("PIPELINE_ROWS", "fake:reader")
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     schema_file = tmp_path / "scores.json"
     schema_file.write_text(json.dumps(SCHEMA))
     _, sha = schema_mod.load(schema_file)
@@ -113,8 +115,11 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
     assert "- PMC9: not collected (error). OSError: no network" in report
     # a second run fetches nothing that was fetched before, and asks again for what was not found
     asked: list[str] = []
+    assert "PIPELINE_TABLE_READER" not in curate.os.environ  # no reader that can read a page was named
+    monkeypatch.setenv("PIPELINE_ROWS", "subscription:some-model")
     curate.curate(papers, schema_file, out, run, archive=lambda r, f: asked.append(r) or fetched(r, f))
     assert asked == ["PMC7", "PMC9"]
+    assert curate.os.environ.pop("PIPELINE_TABLE_READER") == "subscription:some-model"  # a PDF's tables are read
 
 
 def test_supplements_the_pipeline_reads_are_handed_on_when_asked(tmp_path: Path) -> None:

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import re
 import shutil
 from collections.abc import Callable
@@ -30,6 +31,7 @@ from typing import Any
 
 from kb.pipeline import database, export
 from kb.pipeline import schema as schema_mod
+from kb.pipeline.agent import table_reader
 
 ARTICLE = ("article-xml", "article-html", "article-pdf")
 SUPPLEMENT = "supplement"
@@ -275,6 +277,9 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
+    reader = os.environ.get("PIPELINE_ROWS", "")
+    if table_reader.priced(reader):  # a PDF's tables are read by the reader of tables, or a PDF gives none
+        os.environ.setdefault("PIPELINE_TABLE_READER", reader)
     collected = collect(requests(papers), out, archive, supplements)
     root = out / "root"
     if schema_file is None:
