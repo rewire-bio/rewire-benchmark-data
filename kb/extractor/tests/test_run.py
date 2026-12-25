@@ -99,6 +99,12 @@ def test_data_files_are_read_and_untyped_files_are_typed_from_their_bytes():
     assert run.sniffed(zipped("data/xl/workbook.xml")) == "zip" and run.sniffed(b"plain") is None
     assert run.sniffed(b"PK not a zip") is None
     assert run.placed(files[1], "zip") == {**files[1], "path": "other-1/", "unpacked_from_zip": True}
+    # a workbook recorded as a zip is placed as a workbook, a real archive stays a folder
+    packed = run.placed(files[1], "zip")
+    assert run.typed(packed, lambda sha: zipped("xl/workbook.xml")) == {**files[1], "path": "other-1.xlsx"}
+    assert run.typed(packed, lambda sha: zipped("data/a.csv")) == packed
+    assert run.typed(files[1], lambda sha: b"%PDF-1.7")["path"] == "other-1.pdf"
+    assert run.typed(files[0], lambda sha: pytest.fail("a typed file is not read")) == files[0]
 
 
 def test_pending_skips_done_papers_and_papers_without_full_text():

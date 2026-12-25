@@ -183,6 +183,17 @@ def sniffed(raw: bytes) -> str | None:
     return None
 
 
+def typed(file: dict, read_object) -> dict:
+    """A file placed by what it holds where its record does not say: a file with no type, and a file
+    recorded as a zip that is a workbook (an .xlsx is a zip container, and some sites serve it as
+    application/zip). Opened as an archive, a workbook is a folder of XML parts and no table is read."""
+    if file["path"].endswith(".bin"):
+        return placed(file, sniffed(read_object(file["sha256"])) or "bin")
+    if file.get("unpacked_from_zip") and sniffed(read_object(file["sha256"])) == "xlsx":
+        return placed({k: v for k, v in file.items() if k != "unpacked_from_zip"}, "xlsx")
+    return file
+
+
 def own_repositories(work: dict) -> list[tuple[str, str | None]]:
     """The paper's own repositories as (URL, commit to read or None for the head), in URL order."""
     own = {r["url"]: r.get("commit") for r in work.get("code_repositories") or [] if r.get("relation") == "own"}
@@ -224,7 +235,7 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     files = paper_files(work)
     if not files or any(read_object(f["sha256"]) is None for f in files):
         return None
-    files = [placed(f, sniffed(read_object(f["sha256"])) or "bin") if f["path"].endswith(".bin") else f for f in files]
+    files = [typed(f, read_object) for f in files]
     from_repos, repositories, blobs = repository_files(work, get) if get else ([], [], {})
     if blobs:
         files, stored = files + from_repos, read_object
