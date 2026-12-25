@@ -117,6 +117,15 @@ def test_a_run_asks_once_which_names_are_one_thing_and_keeps_the_answer(tmp_path
     (out / "same-names.json").write_text("[]")
     again = curate.curate(listed, schema_file, out, run, archive=fetched, same=lambda *a: 1 / 0)
     assert again["entities"] == 4 and "were joined" not in (out / "report.md").read_text()
+    # a session that fails costs the joining, not the database, and the next run asks again
+    (out / "same-names.json").unlink()
+
+    def stopped(*args):
+        raise RuntimeError("usage limit reached")
+
+    failed = curate.curate(listed, schema_file, out, run, archive=fetched, same=stopped)
+    assert failed["entities"] == 4 and not (out / "same-names.json").exists()
+    assert "were not joined: the session failed (RuntimeError: usage limit reached)" in (out / "report.md").read_text()
     # the database command takes the same file
     (out / "same-names.json").write_text(json.dumps([GROUP]))
     args = ["database", "--root", str(out / "root"), "--schema", str(schema_file), "--out", str(tmp_path / "d.sqlite")]

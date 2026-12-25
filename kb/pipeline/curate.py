@@ -248,10 +248,15 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
              "--all", "--schema", str(schema_file), "--schema-only", "--text", "--workers", str(workers),
              "--cap-usd", str(cap_usd)])  # fmt: skip
     rows = database.stored_rows(root, sha)
-    groups = same_names(out, schema, rows, collected, same, cap_usd)
+    try:
+        groups, unjoined = same_names(out, schema, rows, collected, same, cap_usd), ""
+    except Exception as error:  # the rows are read: a naming session that fails must not cost the database
+        groups, unjoined = [], f"{type(error).__name__}: {error}"
     held = database.write(schema, rows, out / f"{schema.name}.sqlite", groups)
     database.export(rows, out / "rows")
     text = report(collected, latest_report(root), held, out)
+    if unjoined:
+        text += f"\nNames that denote one thing were not joined: the session failed ({unjoined}). Run again to retry.\n"
     if groups:
         joined = sum(len(g["names"]) for g in groups)
         text += f"\n{joined} names were joined into {len(groups)} entities (same-names.json, which you can edit):\n\n"
