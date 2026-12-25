@@ -214,6 +214,17 @@ class WholeBuildVariants(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds 60000"):
             self.build(results(61_000))
 
+    def test_the_database_the_site_is_built_from_holds_no_unchecked_result(self):
+        """Rule R15: a needs_review result, public in the record file and the graph, is not in the
+        serving database, so no page, board or count of the site changes when one is added."""
+        records = _mini_store()
+        first = next(r for r in records if r["id"] == "res-1")
+        self.build(records)
+        before, _ = serving.load_public_records(self.dir / "kb.sqlite")
+        self.build([*records, {**first, "id": "res-unchecked", "status": "needs_review"}])
+        after, _ = serving.load_public_records(self.dir / "kb.sqlite")
+        self.assertEqual([r["id"] for r in after], [r["id"] for r in before])
+
     def test_extra_top_level_fields_recipes_and_looped_parents_survive_a_build(self):
         records = [*_mini_store(), record("task-vep", "task", links=[{"relation": "part_of", "target_id": "prot-vep"}])]
         by_id = {r["id"]: r for r in records}

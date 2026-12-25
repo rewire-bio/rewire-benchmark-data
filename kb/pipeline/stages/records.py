@@ -118,9 +118,16 @@ def new_source(work: Work) -> dict[str, Any]:
     }
 
 
-def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
+SURE_PLACE = 2  # as in the link stage: a record named by a whole label or by the start of one
+
+
+def matcher_from(links: BaseModel | None, ranked: Any, candidates: Any = None) -> Any:
     """The matcher the writer calls for each value: `ranked`, with the system the link stage chose
-    for that value when the link stage ran a matcher of its own."""
+    for that value when the link stage ran a matcher of its own. The writer's value carries labels
+    the link stage did not see (what the reading says of the table), so `ranked` may find a
+    benchmark or a dataset there that the link stage did not. With `candidates`
+    (link_match.candidates), such a find stands only where a whole label or the start of one
+    names it; a word inside a label, the locator or the title does not overrule the link stage."""
     if not isinstance(links, Links) or links.matcher == "ranked":
         return ranked
     chosen = {d.pred_id: d for d in links.decisions}
@@ -136,6 +143,14 @@ def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
             if decision.named and not decision.system
             else {}
         )
+        for slot in ("benchmark", "dataset") if candidates else ():
+            decided = getattr(decision, slot, None)
+            if found.get(slot) and found[slot] != decided:
+                place = next(
+                    (rank[0] for rank, entity, _ in candidates(mention, cat, slot) if entity == found[slot]), 0
+                )
+                if place < SURE_PLACE:
+                    found = {**found, slot: decided}
         return {**found, "system": decision.system, **named}
 
     return matcher
@@ -238,7 +253,9 @@ class RecordsStage(Stage):
                 source_id,
                 cat.store.records,
             )
-        matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
+        matcher = matcher_from(
+            inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"], legacy.module("link_match").candidates
+        )
         title = made["name"] if made else (cat.store.records.get(source_id) or {}).get("name", "")
         vocab = ctx.settings.get("vocab") or w.Vocab()
         llm = legacy.module("llm")

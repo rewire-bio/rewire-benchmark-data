@@ -47,10 +47,10 @@ Snapshot JSON: `{ "schema_version": "1.0", "release_id": "...", "released_at": "
 
 ### Public records
 
-Only public records enter a release, the knowledge graph, the serving database, boards, and discrepancy checks. One rule (`publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py`) defines the public set. It starts with every record in the store and only removes records, repeating until no further removals apply:
+Only public records enter a release, the knowledge graph, the serving database, boards, and discrepancy checks. One rule (`publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py`) defines the public set, in two widths. The release's record file (`records.jsonl`) and the knowledge graph hold every public record, a `needs_review` result included (the `unchecked` option). The release's catalogue and the serving database the site's pages are built from, boards, use-case claims, reviewed judgements and discrepancy checks read the checked set, in which a result counts only once a check has passed it; adding `needs_review` records changes nothing they read. The rule starts with every record in the store and only removes records, repeating until no further removals apply:
 
 - A record with status `excluded` or `disputed` is removed.
-- A `result` is kept only when its status is `source_checked`, `reproduced`, or `superseded`; any other `result` is removed.
+- A `result` is kept when its status is `source_checked`, `reproduced`, or `superseded`. A `needs_review` result is kept in the release's record file and the graph, and removed from the checked set. Any other `result` is removed.
 - A record with status `needs_review` of kind `evaluation` is kept only while at least one of its results (a `result` record with an `evaluation` link targeting it) remains in the set.
 - A record with status `needs_review` of kind `configuration`, `protocol`, or `dataset_subset` is kept only while at least one `evaluation` remaining in the set has a link targeting it (`system`, `assessment`, or `data`).
 - A record with status `needs_review` of kind `dataset` or `benchmark` that the pipeline wrote from a paper's own list of its data (its id starts with `intake-`) is kept only while an `evaluation` remaining in the set links to it (`data` or `assessment`), or a record remaining in the set is `part_of` it (a subset of the dataset, a protocol of the benchmark) or `used_in` it (data of the benchmark). A dataset or benchmark added any other way is not gated.

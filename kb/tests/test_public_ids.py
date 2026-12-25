@@ -68,6 +68,39 @@ class PublicIdsTests(unittest.TestCase):
         rows[5] = ("res-1", "result", "Model A AUROC", "needs_review")
         self.assertEqual(public_ids(rows, sources, links), {"src-1", "dataset-e"})
 
+    def test_a_result_the_pipeline_wrote_is_public_with_what_it_rests_on(self) -> None:
+        """Rule R14: the graph and the API hold a needs_review result, and so the needs_review
+        evaluation, configuration, protocol and data it rests on. A disputed one stays out."""
+        rows, sources, links = _promoted_batch("needs_review")
+        everything = {"src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1"}
+        self.assertEqual(public_ids(rows, sources, links, unchecked=True), everything)
+        rows, sources, links = _promoted_batch("disputed")
+        self.assertEqual(public_ids(rows, sources, links, unchecked=True), {"src-1"})
+        rows, sources, links = _promoted_batch("source_checked")
+        self.assertEqual(public_ids(rows, sources, links, unchecked=True), everything)
+
+    def test_a_batch_of_unchecked_records_changes_nothing_a_board_or_a_judgement_reads(self) -> None:
+        """Rule R15: boards, use-case claims, reviewed judgements and discrepancy checks read the
+        checked set, which a batch of needs_review records does not change."""
+        rows, sources, links = _promoted_batch("source_checked")
+        before = public_ids(rows, sources, links)
+        more_rows = [
+            ("cfg-9", "configuration", "Model B", "needs_review"),
+            ("eval-9", "evaluation", "Model B on Table 1", "needs_review"),
+            ("res-9", "result", "Model B AUROC", "needs_review"),
+            ("intake-dataset-9", "dataset", "NewData", "needs_review"),
+        ]
+        more_links = [
+            ("eval-9", "system", "cfg-9"),
+            ("eval-9", "assessment", "prot-1"),
+            ("eval-9", "data", "intake-dataset-9"),
+            ("res-9", "evaluation", "eval-9"),
+        ]
+        more_sources = [(r, "src-1") for r, *_ in more_rows]
+        after = (rows + more_rows, sources + more_sources, links + more_links)
+        self.assertEqual(public_ids(*after), before)
+        self.assertEqual(public_ids(*after, unchecked=True), before | {r for r, *_ in more_rows})
+
     def test_promoted_shaped_batch_is_not_public_until_result_is_checked(self) -> None:
         rows, sources, links = _promoted_batch("needs_review")
         self.assertEqual(public_ids(rows, sources, links), {"src-1"})

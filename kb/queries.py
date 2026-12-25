@@ -221,12 +221,20 @@ PIPELINE_WRITTEN = frozenset({"dataset", "benchmark"})
 PIPELINE_ID = "intake-"
 
 
-def public_ids(rows, sources, links) -> set[str]:
+CHECKED_RESULT = ("source_checked", "reproduced", "superseded")  # a result some check has passed
+
+
+def public_ids(rows, sources, links, unchecked: bool = False) -> set[str]:
     """The records the graph holds: not excluded or disputed, a result only once checked,
     a needs_review evaluation only with a public result, a needs_review configuration, protocol or
     dataset_subset only with a public evaluation linking to it, a needs_review dataset or benchmark
     the pipeline wrote (id `intake-...`) only with a public evaluation, a public part or public data used in it linking to
-    it, and nothing that cites or links to a record left out. rows are (id, kind, name, status)."""
+    it, and nothing that cites or links to a record left out. rows are (id, kind, name, status).
+
+    That is the checked set, which boards, use-case claims, reviewed judgements and discrepancy
+    checks read (rule R15). With `unchecked`, a `needs_review` result is public too (rule R14), and
+    with it the needs_review records it rests on: the set the release's record file and the graph
+    hold. The serving database the site's pages are built from stays on the checked set."""
     kind_of = {r: kind for r, kind, _, _ in rows}
     status_of = {r: status for r, _, _, status in rows}
     refs: dict[str, set[str]] = defaultdict(set)
@@ -250,7 +258,7 @@ def public_ids(rows, sources, links) -> set[str]:
             whole_parts[to_id].add(from_id)
             part_wholes[from_id].add(to_id)
     blocked = {r for r, kind, _, status in rows if status in ("excluded", "disputed")
-               or (kind == "result" and status not in ("source_checked", "reproduced", "superseded"))}
+               or (kind == "result" and status not in (*CHECKED_RESULT, *(("needs_review",) if unchecked else ())))}
 
     def unsupported(r: str) -> bool:
         """A needs_review record of a gated kind that nothing public rests on."""

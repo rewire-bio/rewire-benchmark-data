@@ -21,6 +21,7 @@ What goes in is a list of named fields per stage (`TABLES`), never a copied enve
     comparison the rebuilt records against the store
     made_by    the receipt: for each stage version exported, the commit, settings (which name the
                models used) and output contract it was made with
+    row        each row a schema file's tables were filled with (a run given --schema), fields as printed
     name       a search table over the names in the tables above
     corpus_name   each tagged name counted over every exported paper: its key, the spelling printed
                   most, kind, papers, mentions, and whether a record holds a spelling of it
@@ -156,7 +157,29 @@ def _compare(payload: dict) -> Iterator[tuple[str, Row]]:
     yield "comparison", pick(payload, ("pinned", "comparison_ready", "results", "lacking"))
 
 
+def _rows(payload: dict) -> Iterator[tuple[str, Row]]:
+    for n, row in enumerate(payload.get("rows", [])):
+        fields = row.get("fields", {})
+        yield (
+            "row",
+            {
+                "schema": payload.get("schema_name"),
+                "table": row.get("table"),
+                "row": n,
+                "source_table": row.get("source_table"),
+                "fields": {f: v.get("value") for f, v in fields.items()},
+                "addresses": {
+                    f: [pick(a, ("file", "member", "kind", "value")) for a in v.get("printed_at", [])]
+                    for f, v in fields.items()
+                    if v.get("printed_at")
+                },
+                "not_from_a_cell": {f: v["origin"] for f, v in fields.items() if v.get("origin")},
+            },
+        )
+
+
 ROWS: dict[str, Callable[[dict], Iterator[tuple[str, Row]]]] = {
+    "rows": _rows,
     "archive": _archive,
     "extract": _extract,
     "mentions": _mentions,
@@ -181,6 +204,7 @@ TABLES: dict[str, tuple[str, ...]] = {
     "record": ("id", "kind", "name", "status", "source_ids", "links", "attributes"),
     "fate": ("pred_id", "fate", "result", "evaluation", "system", "of", "metric_label"),
     "comparison": ("pinned", "comparison_ready", "results", "lacking"),
+    "row": ("schema", "table", "row", "source_table", "fields", "addresses", "not_from_a_cell"),
 }  # fmt: skip
 
 # The tables counted over every exported paper, as kb/pipeline/corpus_db.py names their fields: the
@@ -249,22 +273,21 @@ def export(
     counted.close()
     for work_id in works:
         for stage in derived.stages:
-            env = derived.envelope(work_id, stage)
-            if env is None:
-                continue
-            put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
-            versions.add((stage, env.version))
-            if env.status != "ok":
-                continue
-            for table, row in ROWS[stage](env.payload):
-                if table == "mention":
-                    row["key"] = key(row["text"])
-                put(table, work_id, stage, env.version, row)
-            names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
-            db.executemany(
-                "insert into name values(?,?,?,?)",
-                [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
-            )
+            # one output for a stage; for `rows`, one of each schema the paper was filled against
+            for env in derived.outputs(work_id, stage) or [e for e in [derived.envelope(work_id, stage)] if e]:
+                put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
+                versions.add((stage, env.version))
+                if env.status != "ok":
+                    continue
+                for table, row in ROWS[stage](env.payload):
+                    if table == "mention":
+                        row["key"] = key(row["text"])
+                    put(table, work_id, stage, env.version, row)
+                names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
+                db.executemany(
+                    "insert into name values(?,?,?,?)",
+                    [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
+                )
     for stage, version in sorted(versions):
         # what made this version, as the run that first wrote it described it (store.Store.describe)
         made = json.loads(read_text(derived.store.folder(derived.stages[stage].folder, version) / VERSION_FILE) or "{}")
