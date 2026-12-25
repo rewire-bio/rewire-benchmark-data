@@ -427,5 +427,5 @@ def test_a_value_with_its_interval_under_it_is_one_cell():
     pdf.runs("GO tokens", dense)
     assert time.perf_counter() - start < 1
     # a cell printed whole on its line has that one place, whatever brackets stand under it
-    rows = [[word("n.s.", 60, 75, 10), word("(0.40)", 78, 100, 10)], [word("(0.40)", 60, 82, 19)]]
+    rows = [[word("n.s.", 60, 75, 10), word("(0.40)", 78, 100, 10)], [word("(0.40)", 50, 72, 19)]]
     assert pdf.runs("n.s. (0.40)", rows) == [(60, 10, 100, 17)]
