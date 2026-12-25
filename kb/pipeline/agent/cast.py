@@ -323,6 +323,12 @@ def applied(extraction: Extraction, cast: Cast) -> Extraction:
     for record in extraction.records:
         labels = [str(x) for x in record.labels]
         system = (record.system or "").strip()
+        # the value's labels that are a member's name as printed: they name a system and nothing else
+        # (not the label given as the quantity, even when it is spelled like a member)
+        measured = (record.metric or "").strip()
+        printed = [x for x in dict.fromkeys([system, *labels]) if x.strip() not in ("", measured) and names.exact(x)]
+        if printed:
+            record = record.model_copy(update={"cast": {"held": printed}})
         if names.held(system) or (not system and any(names.held(x) for x in labels)):
             out.append(record)
             continue
@@ -337,7 +343,8 @@ def applied(extraction: Extraction, cast: Cast) -> Extraction:
             if "row_labels" in (record.model_extra or {}):
                 rows = [x for x in record.model_extra["row_labels"] if x != other]
                 update["row_labels"] = [other, *rows]
-            out.append(record.model_copy(update={**update, "cast": {"member": names.held(other), "was": system}}))
+            note = {"member": names.held(other), "was": system, **({"held": printed} if printed else {})}
+            out.append(record.model_copy(update={**update, "cast": note}))
         elif any(names.held(x) for x in labels):
             out.append(record)
         else:

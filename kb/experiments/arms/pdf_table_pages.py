@@ -91,7 +91,13 @@ def grounded(cells: list[dict], words: list[dict], cfg: dict) -> list[dict]:
     if not cfg["ground"] or len(words) < cfg["min_text_words"]:
         return cells
     layer = pages.squash("".join(w["text"] for w in words))
-    return [c for c in cells if pages.squash(c["value"]) in layer]
+
+    def printed(value: str) -> bool:
+        # a cell may be printed over several lines (a value with its interval under it), with other
+        # columns' words between its parts in reading order: each part is then on the page by itself
+        return pages.squash(value) in layer or all(pages.squash(part) in layer for part in value.split())
+
+    return [c for c in cells if printed(c["value"])]
 
 
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:

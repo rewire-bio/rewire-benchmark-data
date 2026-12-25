@@ -85,29 +85,32 @@
  ],
  "papers_sha256": "c4e74ede9a14b6e50bec151c97c57674464a1ef3aeabe639317adc10df755c06",
  "reserve": [
-  "doi:10.1016/j.ccell.2022.10.022",
-  "doi:10.1016/j.jmoldx.2026.01.007",
-  "doi:10.1016/j.xcrm.2026.102866",
   "doi:10.1021/acs.jcim.4c01014",
   "doi:10.1038/s41467-020-20573-7",
   "doi:10.1038/s41467-025-64511-x",
   "doi:10.1038/s41477-021-00932-y",
   "doi:10.1038/s43856-025-01205-x",
-  "doi:10.1039/d5sc06481c",
   "doi:10.1093/bioinformatics/btag147",
   "doi:10.1101/2025.04.17.648362",
-  "doi:10.1101/2025.09.05.674459",
-  "doi:10.1186/s43556-026-00538-w",
   "doi:10.1371/journal.pgen.1011420",
-  "doi:10.3343/alm.2025.0300",
   "doi:10.5281/zenodo.19883049",
   "doi:10.5281/zenodo.21775623",
   "doi:10.64898/2025.12.22.695963",
   "doi:10.64898/2026.03.10.710786",
   "doi:10.64898/2026.05.01.722168",
-  "doi:10.64898/2026.07.26.26358979",
   "pmc:PMC13105845",
   "pmc:PMC13232518"
  ],
- "reserve_note": "Other works that pass the first two rules and were not picked. Keep them out of tuning so a later test set can draw on them."
+ "reserve_note": "Other works that pass the first two rules and were not picked. Keep them out of tuning so a later test set can draw on them.",
+ "tuning": [
+  "doi:10.1016/j.ccell.2022.10.022",
+  "doi:10.1016/j.jmoldx.2026.01.007",
+  "doi:10.1016/j.xcrm.2026.102866",
+  "doi:10.1039/d5sc06481c",
+  "doi:10.1101/2025.09.05.674459",
+  "doi:10.1186/s43556-026-00538-w",
+  "doi:10.3343/alm.2025.0300",
+  "doi:10.64898/2026.07.26.26358979"
+ ],
+ "tuning_note": "Reserve works annotated the same way as the test set and opened cell by cell to tune the pipeline. They can never join a test set."
 }

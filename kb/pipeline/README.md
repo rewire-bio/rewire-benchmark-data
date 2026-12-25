@@ -122,7 +122,11 @@ It has one table per kind of row (`paper`, `output`, `value`, `link`, `fate`, `r
 stage, stage version and the code head, and `made_by` says for each stage version which commit,
 settings (the models used) and contract made it. Only the fields named in `export.TABLES` are written, no
 text is longer than 300 characters, and the source store, evals, run reports and traces stay out.
-With `--index`, only the works the bucket index lists are exported. A new stage needs an entry in
+`corpus_name`, `corpus_holds` and `corpus_short` are the names counted over the exported papers, the
+same tables `pipeline serve` answers `corpus_names` from; a `mention` row's `key` joins it to them.
+With `--index`, only the works the bucket index lists are exported. A paper stored under an id that the
+index says was merged into another work is exported under the id that stays (`paper.stored_as` keeps
+the stored id); with outputs under both ids, each stage comes from the staying id when it has one. A new stage needs an entry in
 `export.ROWS` and `export.TABLES`; a test fails until it has one.
 
 ## How a run decides what to do
@@ -183,6 +187,58 @@ message cut to 500 characters, a stage's traceback whole. A call refused at the 
 
 The model session, the agent runner and the PDF table reader are watched from `cli.py`, through the
 makers the stages already take from the run's settings, so watching changes no stage's version.
+
+## From a list of papers to a database (`pipeline curate`)
+
+One command takes papers on one topic and a schema file and writes a database:
+
+```sh
+uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
+    --schema kb/pipeline/schemas/solar-cells.json --out out/solar-cells
+```
+
+| You give | What it is |
+|---|---|
+| `--papers` | a text file with one DOI, PMC id or arXiv id per line (`#` starts a comment) |
+| `--schema` | a schema file: the tables you want and, for each field, a type and a description (next section). Leave it out and one is proposed from the tables the papers print, written to `<out>/schema.json` and filled; edit that file and run again to change what is kept |
+| `--want` | with no `--schema`: what you want from the papers, in a sentence, for the proposal to follow |
+| `--supplements` | also read each paper's supplementary spreadsheets, delimited and text files, zipped or not, up to 25 MB each. Supplementary PDFs are not read. A supplement can list everything that was tested, thousands of rows to a table, so a supplementary table that gives more than 200 rows is left out of the database and named in the report (`--supplement-rows N` changes the limit, 0 keeps every row) |
+| `--figures` | also read the values each paper's figures print (an inset table, numbers written on bars or beside curves) and fit them to the schema. It needs the article's PDF, takes about 90 seconds a paper on the plan sign-in, and reads every figure, most of which hold nothing the schema asks for. A value from a figure has no cell or sentence to point at: its `origin` is `figure` in the `source` table, the row's `source_table` names the figure, and the report counts such rows so they can be checked by eye |
+| `--out` | a folder; everything is kept there and a second run takes up where the first stopped |
+
+| It writes under `--out` | |
+|---|---|
+| `<schema name>.sqlite` | a table per table of the schema (each field as printed; a `number` field also as `<field>_number` and, after a plus-minus sign, `<field>_spread`), `entity` and `entity_name` (each distinct name once, with the papers that print it), `source` (the file and place each value was read from) and `paper` |
+| `rows/` | the same rows as one JSONL file per paper |
+| `same-names.json` | the names said to denote one thing (a formula and its abbreviation, a long form and its short form), each group with the reason. One session proposes them from the names the rows hold and the short forms the papers define; the database holds a group as one entity under its first name. Edit the file and run again to change it, and delete it after adding papers so the names are looked at again; `pipeline database --same <file>` takes it too. Each run also writes the groups to `root/derived/same-names/<schema name>.json`, which `pipeline export` reads into its `same_name` table |
+| `report.md` | per paper: collected or why not, tables found, tables that held records, rows, rows lacking a required field; then each failure with its reason |
+| `collect/`, `objects/`, `works.jsonl`, `root/` | the files fetched and the stored stage outputs, which `pipeline serve --root <out>/root` serves |
+
+It joins three steps that exist on their own: the archive agent's open sources fetch each paper's files
+(`kb/archive_agent`, no model, no upload; open-access papers only), the stages `archive`, `structure` and
+`rows` run over them, and `pipeline database` writes the file. The reader of tables is
+`--model <provider>:<model>` (default `subscription:claude-sonnet-5-5`, which runs on the Claude
+sign-in of the machine and spends nothing), or `PIPELINE_ROWS` when set.
+
+Two worked examples, with their results and what was checked by hand, are in
+[`examples/README.md`](examples/README.md). The example is ten open-access papers on perovskite solar cells that print device tables, chosen for
+that, and one that prints none. Run with the example schema it wrote 93 device rows: 90 from the tables
+of the ten, with efficiency, voltage, current density and fill factor as printed, and 3 read from the
+text of the eleventh. The absorber material, which the schema requires, was found in the text for six
+papers; the 37 rows of the other four lack it, and the report counts them. Counts move by a few rows
+between runs. Run with no schema, the ten wrote 104 rows under a schema the reader proposed (one table
+of device performance with twelve fields).
+
+In the example, two papers write one absorber as `CH3NH3PbI3` and as `MAPI`: they are joined into one
+entity, and two absorbers whose compositions differ slightly are left apart.
+
+A paper whose tables give no row is read for the records its running text states (`--text` on
+`pipeline run`, always on here; `kb/pipeline/agent/prose.py`). Such a record is taken only when every
+number of it is printed in the passage it names. Eight open-access papers on the same topic that print
+no table gave no rows without it and 36 with it.
+
+What it does not do yet: read the text of a paper whose tables already gave rows, read a value only
+drawn in a figure, read supplementary PDFs, or fetch a paper that is not open access.
 
 ## Rows of a schema file (`--schema`)
 

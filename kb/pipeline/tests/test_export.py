@@ -50,7 +50,7 @@ def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path
     seen = export.export(root, path, HEAD)
     assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
     assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
-    assert tables(path) == sorted(["made_by", "meta", "name", *export.TABLES])
+    assert tables(path) == sorted(["made_by", "meta", "name", "same_name", *export.TABLES, *export.CORPUS])
 
 
 def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root, tmp_path):  # noqa: F811
@@ -88,7 +88,7 @@ def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root,
         return []
 
     seen = 0
-    for table in [*export.TABLES, "name", "meta", "made_by"]:
+    for table in [*export.TABLES, *export.CORPUS, "name", "meta", "made_by"]:
         for row in rows(path, f'select * from "{table}"'):
             for text in texts(list(row.values())):
                 seen += 1
@@ -215,11 +215,57 @@ def test_every_stage_but_the_source_store_has_rows_and_the_command_writes_the_fi
     assert rows(out, "select count(*) n from member where work_id = 'doi:10.1/skipped'") == [{"n": 0}]
 
 
+def test_the_names_counted_over_the_exported_papers_are_in_the_file(tmp_path):
+    """The corpus tables `pipeline serve` answers from, built over the exported papers only, and the
+    key that joins each mention to them."""
+
+    def tagged(text, **more):
+        return {"text": text, "kind": "dataset", "by": "tagger", "place": "p1", "role": "body", **more}
+
+    put(tmp_path, PAPER, "mentions", {"work_id": PAPER, "mentions": [
+        tagged("Protein Data Bank"), tagged("PDB"), tagged("PDB", by="abbreviation", kind="", long="Protein Data Bank"),
+        tagged("Model A", kind="system"),
+    ]})  # fmt: skip
+    put(
+        tmp_path,
+        OTHER,
+        "mentions",
+        {"work_id": OTHER, "mentions": [tagged("the PDB"), tagged("Model-A", kind="system")]},
+    )
+    put(tmp_path, "doi:10.1/unlisted", "mentions", {"work_id": "doi:10.1/unlisted", "mentions": [tagged("Model A")]})
+    put(tmp_path, "doi:10.1/failed", "mentions", {"work_id": "doi:10.1/failed", "mentions": []}, status="error")
+    index = tmp_path / "index"
+    index.mkdir()
+    (index / "works.jsonl").write_text(
+        "".join(json.dumps({"work_id": w}) + "\n" for w in (PAPER, OTHER, "doi:10.1/failed"))
+    )
+    held = {"modela": {("model-a", "system"): "Model A"}}
+    path = tmp_path / "extracted.sqlite"
+    seen = export.export(tmp_path, path, HEAD, index, record_names=lambda: held)
+    assert seen["papers_not_in_the_index"] == 1
+    assert (seen["rows"]["corpus_name"], seen["rows"]["corpus_holds"], seen["rows"]["corpus_short"]) == (2, 1, 1)
+    counted = rows(path, "select key, name, kind, papers, held, head from corpus_name order by key")
+    assert counted == [
+        {"key": "modela", "name": "Model A", "kind": "system", "papers": 2, "held": 1, "head": HEAD},
+        {"key": "proteindatabank", "name": "PDB", "kind": "dataset", "papers": 2, "held": 0, "head": HEAD},
+    ]
+    assert rows(path, "select key, record, name from corpus_holds") == [
+        {"key": "modela", "record": "model-a", "name": "Model A"}
+    ]
+    assert rows(path, "select short, key from corpus_short") == [{"short": "pdb", "key": "proteindatabank"}]
+    # every spelling of a name carries the one key, so a mention joins to its count
+    joined = rows(
+        path, "select distinct m.text from mention m join corpus_name c on c.key = m.key where c.name = 'PDB'"
+    )
+    assert sorted(r["text"] for r in joined) == ["PDB", "Protein Data Bank", "the PDB"]
+
+
 def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # noqa: F811
     address = {"file": "f" * 64, "member": None, "kind": "xpath", "value": "/a/b", "exact": "0.91"}
     payload = {"work_id": PAPER, "schema_name": "scores", "rows": [{"table": "score", "source_table": "t1", "fields": {
         "value": {"value": "0.91", "printed_at": [address]},
         "data": {"value": "Set F", "origin": "figure", "records": ["v1"]},
+        "tool": {"value": "Tool Q", "given": True, "quoted_in": "p4"},
     }}]}  # fmt: skip
     put(root, PAPER, "rows", payload, at="2026-12-24T03:00:00Z")
     # the same paper filled against a second schema: both are exported, each under its own version
@@ -233,10 +279,13 @@ def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # 
     ]
     assert len(rows(out, "select version from output where stage = 'rows'")) == 2
     (row,) = rows(
-        out, """select "schema", "table", fields, addresses, not_from_a_cell from row where "schema" = 'scores'"""
+        out,
+        """select "schema", "table", fields, addresses, not_from_a_cell, given_as_text from row
+        where "schema" = 'scores'""",
     )
     assert (row["schema"], row["table"]) == ("scores", "score")
-    assert json.loads(row["fields"]) == {"data": "Set F", "value": "0.91"}
+    assert json.loads(row["fields"]) == {"data": "Set F", "tool": "Tool Q", "value": "0.91"}
+    assert json.loads(row["given_as_text"]) == {"tool": "p4"}
     assert json.loads(row["addresses"]) == {"value": [{k: v for k, v in address.items() if k != "exact"}]}
     assert json.loads(row["not_from_a_cell"]) == {"data": "figure"}
 
@@ -247,3 +296,57 @@ def test_a_root_with_no_rows_serves_and_exports_none(tmp_path):
     assert derived.rows() == {"schemas": []} and derived.rows(table="score")["rows"] == []
     assert derived.outputs(PAPER, "rows") == [] and not derived.search("tool", stage="rows")["names"]
     assert export.export(tmp_path, tmp_path / "none.sqlite", "c" * 40)["rows"].get("row", 0) == 0
+
+
+def test_a_paper_stored_under_a_merged_id_is_exported_under_the_id_that_stays(root, tmp_path):  # noqa: F811
+    """Rule A36: a reader follows a work id through index/merged.jsonl."""
+    index = tmp_path / "index"
+    index.mkdir()
+    (index / "works.jsonl").write_text(json.dumps({"work_id": "doi:10.1/stays"}) + "\n")
+    (index / "merged.jsonl").write_text(
+        json.dumps({"work_id": PAPER, "into": "doi:10.1/stays"})
+        + "\n\n"
+        + json.dumps({"work_id": "pmc:PMC9", "into": "doi:10.1/elsewhere"})
+        + "\n"
+    )
+    path = tmp_path / "extracted.sqlite"
+    seen = export.export(root, path, HEAD, index)
+    assert seen["papers_not_in_the_index"] == 1 and seen["rows"]["paper"] == 1
+    assert rows(path, "select work_id, stored_as from paper") == [{"work_id": "doi:10.1/stays", "stored_as": PAPER}]
+    assert {r["work_id"] for r in rows(path, "select work_id from value")} == {"doi:10.1/stays"}
+    assert {r["work_id"] for r in rows(path, "select work_id from name")} == {"doi:10.1/stays"}
+    # when the root holds the staying work too, each stage comes from it where it has one
+    put(root, "doi:10.1/stays", "archive", {"work": {"title": "Kept", "kind": "paper"}, "checks": []})
+    seen = export.export(root, path, HEAD, index)
+    assert seen["papers_not_in_the_index"] == 1
+    assert rows(path, "select work_id, title, stored_as from paper") == [
+        {"work_id": "doi:10.1/stays", "title": "Kept", "stored_as": None}
+    ]
+    assert rows(path, "select count(*) n from value where work_id = 'doi:10.1/stays'") == [{"n": 3}]
+    assert rows(path, "select count(*) n from output where stage = 'archive'") == [{"n": 1}]
+
+
+def test_the_names_said_to_be_one_thing_are_exported_for_the_rows_that_print_them(root, tmp_path):  # noqa: F811
+    """A group `pipeline curate` stored is exported under its first name an exported row prints; a
+    name no exported row prints, a group left with one name and another schema's groups stay out."""
+    put(root, PAPER, "rows", {"work_id": PAPER, "schema_name": "scores", "rows": [
+        {"table": "score", "fields": {"tool": {"value": "Tool Q"}, "value": {"value": "1"}}},
+        {"table": "score", "fields": {"tool": {"value": "TQ"}}},
+    ]})  # fmt: skip
+    folder = root / "derived" / export.SAME
+    folder.mkdir(parents=True)
+    groups = [
+        {"kind": "tool", "names": ["Unseen Q", "Tool Q", "TQ"], "why": LONG},
+        {"kind": "tool", "names": ["Tool Q", "Elsewhere"]},
+    ]
+    (folder / "scores.json").write_text(json.dumps(groups))
+    (folder / "other.json").write_text(json.dumps([{"kind": "tool", "names": ["Tool Q", "TQ"]}]))
+    path = tmp_path / "x.sqlite"
+    seen = export.export(root, path, HEAD)
+    found = rows(path, "select schema, kind, entity, printed, head from same_name order by printed")
+    assert found == [
+        {"schema": "scores", "kind": "tool", "entity": "Tool Q", "printed": "TQ", "head": HEAD},
+        {"schema": "scores", "kind": "tool", "entity": "Tool Q", "printed": "Tool Q", "head": HEAD},
+    ]
+    assert seen["rows"]["same_name"] == 2
+    assert all(len(r["why"]) <= export.QUOTE for r in rows(path, "select why from same_name"))

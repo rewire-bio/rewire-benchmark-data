@@ -25,6 +25,10 @@ KINDS = ("system", "dataset", "benchmark", "metric", "task")
 MAX_WORDS = 6  # a record name longer than this is a description, which no paper prints
 LABEL_CHARS = 80  # a longer header or first-column cell is prose, not a label
 CHUNK_WORDS = 180
+# A tagger's memory grows with the square of a piece's length in its own tokens, and a sequence or
+# an encoded file printed in a paper is one "word" of thousands of them. Prose stays far inside both.
+CHUNK_CHARS = 2000
+WORD_CHARS = 40
 
 TOKEN = re.compile("[^\\s()\\[\\],;:'\"\u201c\u201d\u2018\u2019]+")
 YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d[a-z]?(?!\d)")
@@ -175,12 +179,26 @@ def places(doc: Document) -> Iterator[tuple[str, int, int, str, str]]:
                 yield t.id, c.row, c.col, "label", c.text
 
 
-def chunks(text: str, size: int = CHUNK_WORDS) -> Iterator[tuple[int, str]]:
-    """(offset, text) pieces of at most `size` words, for a tagger with a short window."""
-    words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
-    for i in range(0, len(words), size):
-        start, end = words[i][0], words[min(i + size, len(words)) - 1][1]
-        yield start, text[start:end]
+def chunks(
+    text: str, size: int = CHUNK_WORDS, chars: int = CHUNK_CHARS, word: int = WORD_CHARS
+) -> Iterator[tuple[int, str]]:
+    """(offset, text) pieces of at most `size` words and `chars` characters, for a tagger with a
+    short window. A run of characters longer than `word` is not a word of prose: it ends the piece
+    and is in none."""
+    first = last = None
+    count = 0
+    for m in re.finditer(r"\S+", text):
+        long = m.end() - m.start() > word
+        if first is not None and (long or count == size or m.end() - first > chars):
+            yield first, text[first:last]
+            first, count = None, 0
+        if long:
+            continue
+        if first is None:
+            first = m.start()
+        last, count = m.end(), count + 1
+    if first is not None:
+        yield first, text[first:last]
 
 
 def find(doc: Document, found: Names, tagger: Tagger | None = None, batch: int = 8) -> list[Mention]:

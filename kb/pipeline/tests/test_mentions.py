@@ -85,6 +85,17 @@ def test_chunks_keep_offsets():
     assert all(text[at : at + len(piece)] == piece for at, piece in mentions.chunks(text, 2))
 
 
+def test_chunks_are_bounded_in_characters_and_leave_out_what_is_not_a_word():
+    # a printed sequence is one "word" of thousands of the tagger's tokens: it ends a piece and is in none
+    text = "the gene " + "ACGT" * 500 + " was cut  here"
+    assert list(mentions.chunks(text)) == [(0, "the gene"), (2010, "was cut  here")]
+    assert list(mentions.chunks("ACGT" * 500)) == []
+    # many words of ordinary length are still cut by characters
+    text = " ".join(["abcdefghi"] * 30)
+    pieces = list(mentions.chunks(text, chars=100))
+    assert [len(p) for _, p in pieces] == [99, 99, 99] and all(text[at : at + len(p)] == p for at, p in pieces)
+
+
 def tagger(texts):
     """Marks every "Evo" as a system and every "models" as a task."""
     out = []

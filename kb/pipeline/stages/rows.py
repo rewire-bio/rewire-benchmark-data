@@ -24,7 +24,7 @@ from pydantic import BaseModel
 
 from kb.pipeline import legacy, readings
 from kb.pipeline import schema as schema_mod
-from kb.pipeline.agent import blocks, fit, harness, step, store_space
+from kb.pipeline.agent import blocks, fit, harness, prose, step, store_space
 from kb.pipeline.contracts import EvalResult, Extraction, Rows, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
 
@@ -51,10 +51,11 @@ class RowsStage(Stage):
     output = Rows
     needs = ("structure",)
 
-    def __init__(self, schema_file: Path, figures: bool = False):
+    def __init__(self, schema_file: Path, figures: bool = False, text: bool = False):
         self.schema_file = Path(schema_file)
         self.schema, self.schema_sha256 = schema_mod.load(self.schema_file)
         self.figures = figures
+        self.text = text  # a paper whose tables gave no row is read for records its running text states
         if figures:
             # the values the extraction read from figures and from tables the store holds no cells
             # of; a paper with no extraction is fitted from its stored tables alone
@@ -67,11 +68,13 @@ class RowsStage(Stage):
             "schema": self.schema_sha256,
             **({"reader": ":".join(agent)} if agent else {}),
             **({"figures": True} if self.figures else {}),
+            **({"text": True} if self.text else {}),
         }
 
     def code_files(self) -> list[Path]:
         files = [Path(__file__), Path(schema_mod.__file__), Path(fit.__file__), fit.PROMPT, Path(blocks.__file__)]
-        return [*files, Path(readings.__file__)] if self.figures else files
+        files += [Path(readings.__file__)] if self.figures else []
+        return [*files, Path(prose.__file__), prose.PROMPT] if self.text else files
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Rows:
         structured = inputs["structure"]
@@ -100,7 +103,7 @@ class RowsStage(Stage):
                     del loose[sheet]
             rebuilt = [s for s in placed.most(len(placed.sheets)) if s.id in loose]
             sheets += rebuilt[: max(MAX_TABLES - len(sheets), 0)]
-        if not sheets:
+        if not sheets and not (self.text and document.passages):
             return Rows(**named, reader=":".join(agent))
         cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
         runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.cap_usd)
@@ -116,28 +119,32 @@ class RowsStage(Stage):
             # a rebuilt sheet's own caption and labels are printed too, in the file it was read from
             return table if fit.flat(text) and fit.flat(text) in own.get(table, "") else stored_where(text, table)
 
+        title = work.title or work.work_id
+        rows: list[Any] = []
+        dropped: dict[str, int] = {}
         try:
             fits = fit.fit_tables(
-                work.title or work.work_id,
-                [s if s.id in loose else blocks.Sheet.of(s) for s in sheets],
+                title,
+                [s if s.id in loose else fit.whole(blocks.Sheet.of(s), document.passages) for s in sheets],
                 store_space.space(document),
                 runner,
                 self.schema,
                 self.schema_sha256,
                 where,
             )
+            for made, table in zip(fits, sheets, strict=True):
+                more, lost = fit.apply(made, table, self.schema, where, loose.get(table.id))
+                rows += more
+                for reason, n in lost.items():
+                    dropped[reason] = dropped.get(reason, 0) + n
+            if self.text and not rows and document.passages:
+                rows = prose.rows_of(title, document.passages, runner, self.schema, self.schema_sha256)
         except harness.BudgetExceeded as stop:
             raise Stop(str(stop)) from stop
         finally:
             settled = getattr(runner, "settled", 0.0)
             ctx.budget.own(settled)
             ctx.budget.charge(runner.spent - settled)
-        rows, dropped = [], {}
-        for made, table in zip(fits, sheets, strict=True):
-            more, lost = fit.apply(made, table, self.schema, where, loose.get(table.id))
-            rows += more
-            for reason, n in lost.items():
-                dropped[reason] = dropped.get(reason, 0) + n
         return Rows(
             **named, reader=":".join(agent), fits=fits, rows=rows, dropped=dropped, cost_usd=round(runner.spent, 6)
         )
@@ -195,6 +202,8 @@ class RowsStage(Stage):
             "papers_without_an_extraction": int(self.figures and "extract" not in inputs),
             "sessions_without_a_fit": silent,
         }
+        if self.text:
+            metrics["rows_from_text"] = sum(all(v.given for v in r.fields.values()) for r in output.rows)
         for name in self.schema.tables:
             metrics[f"rows_{name}"] = sum(r.table == name for r in output.rows)
         notes = [f"{k}: {v}" for k, v in sorted(output.dropped.items())]

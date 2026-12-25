@@ -51,11 +51,17 @@ WRITER = "kb/intake/records.py"
 UNREAD_COMPARISON = ("dataset_version", "split", "population", "inputs", "adaptation", "metric_implementation",
                      "aggregation", "budget")
 _NUM = r"[-+\u2212]?(?:\d{1,3}(?:[,\u2009\u202f ]\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+\u2212]?\d+|\s*[x\u00d7]\s*10\^?[-+\u2212]?\d+)?|[-+\u2212]?\.\d+"
-# A whole printed value: one number, an optional percent sign, then optionally a spread in
-# brackets or after a plus-minus sign, and trailing footnote marks. Ranges, ratios, comparators
+# A whole printed value: one number, an optional percent sign, then optionally a spread or the
+# counts behind it in brackets, or a spread after a plus-minus sign, and trailing footnote marks. Ranges, ratios, comparators
 # and anything else do not parse.
 _SPREAD = rf"(?:{_NUM})\s*%?(?:\s*(?:-|\u2013|\u2014|,|;|to)\s*(?:{_NUM})\s*%?)?"
-NUMBER = re.compile(rf"^({_NUM})\s*(%)?(?:\s*(?:\(\s*{_SPREAD}\s*\)|\[\s*{_SPREAD}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
+# What a bracket after the value may hold: a spread, or the counts the value was worked out from
+# ("12.5% (1/8)"), either one after a short name of what it is ("95% CI, 0.97–1.00", "SD 0.02", "n = 8").
+# A footnote letter may follow the percent sign ("16%b (13%–20%)").
+# A comparator or a unit in the bracket ("p < 0.05", "2 mm") still does not parse.
+_NAMED = r"(?:(?:\d+(?:\.\d+)?\s*%\s*)?[A-Za-z][A-Za-z .]{0,30}?[,:=]?\s*)?"
+_PART = rf"{_NAMED}(?:\d+\s*/\s*\d+|{_SPREAD})"
+NUMBER = re.compile(rf"^({_NUM})\s*(?:(%)[a-z]?)?(?:\s*(?:\(\s*{_PART}\s*\)|\[\s*{_PART}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
 
 
 def short(*parts: str) -> str:
@@ -159,8 +165,12 @@ class Vocab:
     def metric(self, pred: dict, caption: str = "") -> tuple[str | None, str, str]:
         """The metric concept of a value, where it was read (its own labels, nearest first, then the
         caption of its table) and the label that named it."""
+        # A label the paper's own list of systems holds as a system's printed name names no metric,
+        # whatever letters it has ("Glide_SP" is not a specificity). A subject only a table reading
+        # named is still asked: it may be a heading that holds the measure ("Specificity (mock 03)").
+        subject = {str(x).strip().casefold() for x in (pred.get("cast") or {}).get("held") or []}
         for text in [pred.get("metric") or ""] + list(reversed(pred.get("labels") or [])):
-            if text.strip():
+            if text.strip() and text.strip().casefold() not in subject:
                 key, settled = self.named(text)
                 if settled:
                     return (key, "label", text) if key else (None, "", "")
@@ -170,7 +180,7 @@ class Vocab:
         if key:
             return key, "caption", ""
         for text in reversed(pred.get("column_labels") or pred.get("labels") or []):
-            key = self.by_caption(text, caption)
+            key = None if text.strip().casefold() in subject else self.by_caption(text, caption)
             if key:
                 return key, "caption", text
         return None, "", ""
@@ -440,9 +450,12 @@ def codes(preds: list[dict]) -> frozenset[str]:
 def read_label(pred: dict, name: str) -> str:
     """The label of a value that states `name`, the system the link stage read for it: the same
     text, whatever its case and spacing. Empty when none does."""
-    want = re.sub(r"\s+", " ", name).strip().casefold()
+    def plain(text: str) -> str:  # "Glide SP" is the label "Glide_SP"
+        return re.sub(r"[\s_]+", " ", text).strip().casefold()
+
+    want = plain(name)
     labels = [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
-    return next((t.strip() for t in labels if want and re.sub(r"\s+", " ", t).strip().casefold() == want), "")
+    return next((t.strip() for t in labels if want and plain(t) == want), "")
 
 
 def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> str:
@@ -453,6 +466,12 @@ def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str]
     def name(text: str) -> bool:
         return bool(text) and not (vocab and vocab.heading(text)) and (text in coded or not NOT_A_NAME.match(text))
 
+    subject = (pred.get("system") or "").strip()
+    if pred.get("reading") and subject and not NOT_A_NAME.match(subject):
+        # A table read as a whole said which label is the subject and which the quantity, so a
+        # subject that also reads as a metric's short name is still the subject ("Glide_SP", a
+        # docking mode, not specificity; "LR", logistic regression, not a likelihood ratio).
+        return subject
     rows, columns = pred.get("row_labels"), pred.get("column_labels")
     first = [pred.get("system") or "", *(rows if rows is not None and columns is not None else pred.get("labels") or [])]
     for text in first:

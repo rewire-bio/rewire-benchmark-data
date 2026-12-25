@@ -479,6 +479,7 @@ class Derived:
                         "source_table": row.get("source_table", ""),
                         "fields": {f: v.get("value", "") for f, v in fields.items()},
                         "not_from_a_cell": {f: v["origin"] for f, v in fields.items() if v.get("origin")},
+                        "given_as_text": {f: v.get("quoted_in") for f, v in fields.items() if v.get("given")},
                     })  # fmt: skip
         found = [r for r in found if not schema or r["schema"] == schema]
         if not table:
@@ -756,7 +757,9 @@ def build_server(derived: Derived) -> Any:
         """The rows that a schema file's tables were filled with from papers (a run given --schema).
         With no table: each schema, its tables and how many rows and papers each has. With a table:
         its rows across papers, each field as printed; text keeps rows where every word is in some
-        field; work_id keeps one paper. not_from_a_cell names the fields read from a figure or text.
+        field; work_id keeps one paper. not_from_a_cell names the fields read from a figure or text of the
+        extraction; given_as_text names the fields the reader copied from the paper's text, each with the
+        passage or table that prints it (a row read from running text has every field there).
         The address of each value is in the stored output: output(work_id, "rows")."""
         return served(derived.rows, schema, table, work_id, text, limit, offset)
 

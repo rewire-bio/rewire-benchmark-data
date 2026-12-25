@@ -62,3 +62,27 @@ describe("a record's links", () => {
     expect(query.get({ id: "protocol-a" })!.direct.map((link) => link.record.id)).toEqual(["source-a"]);
   });
 });
+
+describe("a link backed by a reviewed association claim", () => {
+  // The website calls this accessor on every release (rewire-bio/rewire-database), so it stays.
+  it("is told apart from a link nothing has checked, a link the record lacks and a record that is not there", () => {
+    const claim = (subject: string, field: string, extra: Partial<CatalogueRecord> = {}) =>
+      record(`claim-${subject}-${field}`, "claim", {
+        source_ids: ["source-a"], attributes: { field, source_locator: "Table 1" }, links: [{ relation: "subject", target_id: subject }], ...extra,
+      });
+    const query = createCatalogueQuery({
+      schema_version: "1.1", release_id: "2026-09-25-000000000000", released_at: "2026-09-25T00:00:00Z", coverage: {},
+      records: [
+        record("model-new", "model"),
+        record("model-old", "model", { links: [{ relation: "alias_of", target_id: "model-new" }] }),
+        record("model-unchecked", "model", { links: [{ relation: "alias_of", target_id: "model-new" }] }),
+        claim("model-old", "links:alias_of:model-new"),
+        claim("model-unchecked", "links:alias_of:model-new", { status: "needs_review" }),
+      ],
+    });
+    expect(query.association("model-old", "alias_of", "model-new")).toBe(true);
+    expect(query.association("model-unchecked", "alias_of", "model-new")).toBe(false);
+    expect(query.association("model-new", "alias_of", "model-old")).toBe(false);
+    expect(query.association("model-missing", "alias_of", "model-new")).toBe(false);
+  });
+});

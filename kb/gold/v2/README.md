@@ -17,8 +17,8 @@ independent check, and it checks values against the files, not labels or categor
 
 ## Files
 
-- `selection.json`: the rule, the 15 picks and a reserve of 23 other works the linker was never
-  tuned on. Work ids are listed in clear, as v1's `selection.json` lists its held-back
+- `selection.json`: the rule, the 15 picks, a tuning set of 8 works and a reserve of 15 other works
+  the linker was never tuned on. Work ids are listed in clear, as v1's `selection.json` lists its held-back
   DOIs: the list is what keeps them out of tuning sets.
 - `manifest.json`: sha256 of the gold set and aggregate counts.
 - `build_paper.py`: source folder and parser pre-pass for one work.
@@ -33,6 +33,13 @@ The gold itself is not committed, and neither is any per-paper count. The rules 
 Do not read v2 gold, per-paper scores or per-paper traces when changing the pipeline. Use the total
 score only. Keep the works in `selection.json` (picks and reserve) out of any development or tuning
 set.
+
+## Tuning set
+
+Eight works from the reserve were annotated with the same harness and method, to be read cell by
+cell when changing the pipeline. They are listed under `tuning` in `selection.json`. Their gold is
+not committed either: several are not under an open licence. They are used, so they never join the
+test set or a later one.
 
 ## Totals
 

@@ -319,7 +319,18 @@ class LinkStage(Stage):
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
             return resolve.resolve_paper(
-                left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names, subjects
+                left,
+                index,
+                work.title or "",
+                paper,
+                cat,
+                cat.store.records,
+                ask,
+                known,
+                match_names,
+                subjects,
+                conditions,
+                listed,
             )
 
         # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
@@ -355,6 +366,16 @@ class LinkStage(Stage):
             if readings.told(rec) and rec.system
         }
         named_by_reading = {pred_id: resolve.squash(subject) for pred_id, subject in subjects.items()}
+        # the conditions a reading gave a value ("Protenix predicted complexes"), under its subject label
+        conditions = {
+            rec.pred_id: {named_by_reading[rec.pred_id]: given}
+            for rec in told
+            if rec.pred_id in named_by_reading
+            and (given := [c for c in (readings.told(rec) or {}).get("conditions") or [] if c])
+        }
+        listed = frozenset(
+            resolve.squash(n) for m in (held.members if isinstance(held, Cast) else []) for n in [m.name, *m.printed]
+        )
         by_id = {item["id"]: item for item in items}
         for rec in told:
             # A condition the reading took from the caption or the text ("Davis dataset") is on no
@@ -389,7 +410,14 @@ class LinkStage(Stage):
                     entity == system and text == found_in and rank[0] == WHOLE_NAME
                     for rank, entity, text in match.candidates(item, cat, "system")
                 )
-                if resolve.squash(found_in or "") != named_by_reading[item["id"]] and not whole:
+                # nor when the reading gave that very name as a condition of the value: the table
+                # compares something else under it (scoring tools, on structures predicted by a model)
+                at = resolve.squash(found_in or "")
+                under = any(
+                    at and at in resolve.squash(c)
+                    for c in conditions.get(item["id"], {}).get(named_by_reading[item["id"]], [])
+                )
+                if at != named_by_reading[item["id"]] and (not whole or under):
                     unsure.add(item["id"])
         for pred_id, found in out.items():
             free = "no record matched by the free matcher" if not found.get("system") else "free match"

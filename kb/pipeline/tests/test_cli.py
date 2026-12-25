@@ -145,6 +145,13 @@ def test_without_leaves_out_papers_whose_stage_output_is_stored(tmp_path, capsys
     capsys.readouterr()
     assert cli.main(chosen) == 0
     assert capsys.readouterr().out == ""
+    # an output of an older version does not count, unless any version is asked for
+    folder = next(p for p in (tmp_path / "derived").glob("*/*") if any(p.glob("*.json")))
+    folder.rename(folder.with_name("older"))
+    assert cli.main(chosen) == 0
+    assert capsys.readouterr().out == "src-x\n"
+    assert cli.main([*chosen, "--any-version"]) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_run_and_sources_from_the_bucket_index(tmp_path, capsys, fake_stages, works):
@@ -213,3 +220,33 @@ def test_the_end_to_end_score_is_reported_when_records_ran(tmp_path, works, monk
     assert "End to end on 1 dev gold papers: e2e 0.5 over the 3 result cells" in summary.read_text()
     monkeypatch.setattr(cli.legacy, "exists", lambda rel: False)
     assert cli.main(args) == 0 and "End to end" not in summary.read_text()
+
+
+def test_the_score_reads_the_stored_output_of_a_stage_the_run_did_not_make(tmp_path, monkeypatch):
+    import types
+
+    from kb.pipeline.contracts import Envelope
+    from kb.pipeline.store import Store
+
+    store, work = Store(tmp_path), make_work("doi:10.1/a")
+
+    class Payload(types.SimpleNamespace):
+        @classmethod
+        def model_validate(cls, payload):
+            return cls(**payload)
+
+    def env(stage, version, status="ok"):
+        return Envelope(stage=stage, version=version, work_id=work.work_id, input_sha256="x", status=status,
+                        created_at="2026-12-25T00:00:00Z", payload={"made_by": version})  # fmt: skip
+
+    store.write("extract", env("extract", "old"))  # made by earlier code; the run started at records
+    store.write("records", env("records", "new"))
+    stages = [types.SimpleNamespace(name=n, folder=n, output=Payload) for n in ("extract", "records")]
+    report = types.SimpleNamespace(versions={"extract": "now", "records": "new"}, summary={"records": {}})
+    monkeypatch.setattr(cli.legacy, "exists", lambda rel: True)
+    monkeypatch.setattr(cli.e2e, "score", lambda ws, output: {n: output(n, ws[0]) for n in ("extract", "records")})
+    got = cli.end_to_end([work], stages, report, store)
+    assert got["extract"].made_by == "old" and got["records"].made_by == "new"
+    # a stage the run did make is read at the run's version only
+    report.summary["extract"] = {}
+    assert cli.end_to_end([work], stages, report, store)["extract"] is None

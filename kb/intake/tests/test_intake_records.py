@@ -16,10 +16,17 @@ def test_numeric_reads_the_whole_printed_value():
         "0.66 (0.64\u20130.68)": ("0.66", False), "1.2 [0.9, 1.5]": ("1.2", False),
         "1.2 \u00d7 10\u22125": ("0.000012", False),
         "\u2212 0.002 \u00b1 0.016": ("-0.002", False), "- .5": ("-0.5", False),
+        # the counts a value was worked out from, or a named spread, in the bracket after it
+        "12.5% (1/8)": ("12.5", True), "98.0% [540/551]": ("98.0", True),
+        "0.9904 (95% CI, 0.9715\u20131.0000)": ("0.9904", False), "0.3 (95% CrI: 0.1 to 0.5)": ("0.3", False),
+        "0.81 (SD 0.02)": ("0.81", False), "5 (n = 8)": ("5", False),
+        # a footnote letter after the percent sign
+        "16%b (13%\u201320%)": ("16", True),
     }
     for printed, want in cases.items():
         assert records.numeric(printed) == want, printed
-    for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "12/40", "1,2", "-", "NA", "- ", "0.5 - 0.3"):
+    for printed in ("85\u2013233 (147.0)", "23.550.077", ">10", "12/40", "1,2", "-", "NA", "- ", "0.5 - 0.3",
+                    "0.5 (p < 0.05)", "3 (2 mm)", "12 (weeks)", "5k", "16b (13)", "0.9661\u20130.9716"):
         assert records.numeric(printed) == (None, False), printed
 
 
@@ -30,6 +37,12 @@ def test_metric_from_labels_then_caption_and_system_skips_metric_names():
     assert vocab.metric(pred, "Macro-F1 scores for viral taxonomy. Means (standard deviations) are reported.") == ("macro-f1", "caption", "")
     assert vocab.metric(pred, "Precision and recall for each model.") == (None, "", "")
     assert vocab.metric({**pred, "labels": ["DNABERT-2", "AUROC"]}) == ("auroc", "label", "AUROC")
+    # a label the paper's list of systems holds as a system names no metric; a reading's subject may
+    named = {**pred, "labels": ["AUROC", "set A"], "column_labels": ["AUROC"], "system": "auroc "}
+    assert vocab.metric(named)[0] == "auroc" and vocab.metric({**named, "reading": {"concept": ""}})[0] == "auroc"
+    assert vocab.metric({**named, "cast": {"held": ["AUROC"]}}, "Scores.") == (None, "", "")
+    assert vocab.metric({**named, "cast": {"member": "AUROC"}})[0] == "auroc"
+    assert vocab.metric({**named, "cast": {"outside": True}})[0] == "auroc"
     rows = {"kind": "table", "metric": None, "labels": ["Sensitivity", "ExomeDepth"], "system": None}
     assert records.system_label(rows, vocab) == "ExomeDepth"
 
@@ -160,6 +173,11 @@ def test_locators_groups_and_dropped_values():
     vocab = records.Vocab()
     assert vocab.heading("  ") is None
     assert records.system_label({"labels": ["AUROC"], "system": None}, vocab) == ""
+    # the subject a table reading named stands, though it reads as a metric's short name
+    read = {"labels": ["SP", "Protenix predicted complexes", "AUROC"], "system": "SP", "reading": {"subject": "row"}}
+    assert records.system_label(read, vocab) == "SP"
+    assert records.system_label({**read, "reading": None}, vocab) == "Protenix predicted complexes"
+    assert records.system_label({**read, "system": "0.5"}, vocab) != "0.5"  # a number is no subject
     doc = {"work_id": "doi:10.1/y", "extractor_version": "abc", "records": [
         figure, text, cell, pred("d1", "0.9", ["Net", "AUROC"]), pred("d2", "0.8", ["Net", "AUROC"]),
         pred("n", "n/a", ["Net", "AUROC"]), pred("s", "0.4", ["AUROC"], system=None),
@@ -636,6 +654,7 @@ def test_the_label_that_states_the_system_the_link_stage_read_is_written_not_the
     assert got == {"p1": "kmer", "p2": "motif", "p3": "Set B", "p4": "Set B"}
     assert out["counts"]["system_label_from_reading"] == 2
     assert records.read_label({"labels": ["a  B"]}, "A b") == "a  B" and records.read_label({"labels": ["a"]}, "") == ""
+    assert records.read_label({"labels": ["Glide_SP"]}, "Glide SP") == "Glide_SP"
 
 
 def test_a_value_with_no_system_label_takes_the_system_the_link_stage_read():
