@@ -31,17 +31,18 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "figure": {"type": "string"},
-            "panels": {"type": "array", "items": {
-                "type": "object",
-                "properties": {"panel": {"type": "string"}, "title": {"type": "string"}},
-                "required": ["panel", "title"], "additionalProperties": False}},
             "values": {"type": "array", "items": {
                 "type": "object",
                 "properties": {"panel": {"type": "string"}, "value": {"type": "string"}, "row": {"type": "string"},
                                "column": {"type": "string"}, "metric": {"type": "string"}},
                 "required": ["panel", "value", "row", "column", "metric"], "additionalProperties": False}},
+            # asked after the values, so that listing them is the answer's first and main work
+            "panels": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"panel": {"type": "string"}, "title": {"type": "string"}},
+                "required": ["panel", "title"], "additionalProperties": False}},
         },
-        "required": ["figure", "panels", "values"], "additionalProperties": False}}},
+        "required": ["figure", "values", "panels"], "additionalProperties": False}}},
     "required": ["figures"],
     "additionalProperties": False,
 }

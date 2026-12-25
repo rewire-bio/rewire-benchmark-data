@@ -70,6 +70,10 @@ def test_table_grounding_drops_values_the_page_does_not_hold():
     assert [c["value"] for c in pdf_table_pages.grounded(cells, words, cfg)] == ["0.91", "-0.20"]
     assert len(pdf_table_pages.grounded(cells, words[:5], cfg)) == 3  # no text layer to check against
     assert len(pdf_table_pages.grounded(cells, words, {**cfg, "ground": False})) == 3
+    # a value and its interval printed on separate lines, other columns' words between them
+    apart = [w(t, 10 * i, 10) for i, t in enumerate(["0.9487", "0.9904", "(0.8887\u20131.0000)"] + ["pad"] * 30)]
+    two = [{"value": "0.9487 (0.8887\u20131.0000)"}, {"value": "0.9487 (0.7000\u20131.0000)"}]
+    assert pdf_table_pages.grounded(two, apart, cfg) == two[:1]
 
 
 def test_figure_grounding_applies_only_to_figures_drawn_as_text():
