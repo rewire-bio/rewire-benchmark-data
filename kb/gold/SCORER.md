@@ -89,6 +89,10 @@ stages. Each gold slot takes at most one prediction, and each prediction matches
 
 - **Stage A, per table.** Predictions whose `table_ref` resolves to a gold item are matched against
   that item's slots.
+- **Figure values first.** A prediction of kind `figure` still unmatched is matched against the gold
+  figure cells by the figure rule of stage C. A paper often prints one number in a figure and in a
+  table or a sentence; without this step the figure's value could be given to the table's cell in
+  stage B, and the figure's own cell, which no table value can take, was left unmatched.
 - **Stage B, per paper.** Predictions still unmatched (including those with no resolvable table)
   are matched against every gold table slot in the paper not taken in stage A.
 - **Stage C, text and figures.** Predictions still unmatched are matched against gold text and
