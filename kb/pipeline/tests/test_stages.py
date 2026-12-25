@@ -1273,7 +1273,7 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
         (table, "C1"): {"system": "", "quote": ""},
         (table, "AUROC"): {"system": "C1 net", "quote": "C1 net; AUROC", "beside": ["C1 net"], "choice": "new"},
     }
-    monkeypatch.setattr(resolve, "read_systems", lambda groups, index, title, ask: read)
+    monkeypatch.setattr(resolve, "read_systems", lambda groups, index, title, ask, stated=None: read)
     monkeypatch.setattr(resolve, "match_systems", lambda *a, **k: None)
 
     def value(pred, *labels):
@@ -1291,6 +1291,9 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert (out["code"]["system"], out["code"]["new"], out["code"]["named"]) == (None, True, "C5")
     assert out["alias"]["system"] == "m-k9" and out["word"]["system"] == "m-vote"
     assert resolve.bare_code("12", {}) and not resolve.bare_code("ResNet18", {})
+    # a code the paper's cast lists as a system ("AF3") keeps the record step two chose for it
+    listed = resolve.resolve_paper(values, None, "T", "p", None, store, None, cast=frozenset({"c5"}))
+    assert listed["code"]["system"] == "m-delfi" and not listed["code"]["new"]
     assert out["own"]["named"] == "C1 net" and out["own"]["new"] and "bare" not in out
     assert out["other"] == {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
 
@@ -1683,6 +1686,17 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((3, 0), "model-a", item["labels"][-1])])
     whole = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
     assert whole["b"].why == "free match; the table reading said which label names the system"
+    # ... and the reading did not give that name as a condition the subject was measured under
+    table = inputs["read"].tables[0]
+    under = table.blocks[0].model_copy(update={"conditions": [{"text": "F1 of predicted structures"}]})
+    conditioned = inputs["read"].model_copy(
+        update={"tables": [table.model_copy(update={"blocks": [under, *table.blocks[1:]]})]}
+    )
+    asked.clear()
+    told = {d.pred_id: d for d in link.LinkStage().run(make_work(), {**inputs, "read": conditioned}, linked).decisions}
+    assert told["b"].why.startswith("free match, doubted; the table reading said which label names the system")
+    read_texts = "\n".join(text for prompt, text in asked if prompt == resolve.probe.READ_PROMPT)
+    assert "  the table's reading: this label names what was measured, under: F1 of predicted structures" in read_texts
     monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
     monkeypatch.setattr(match, "system_label", lambda item, cat, entity: None)
     assert (
