@@ -438,8 +438,16 @@ def test_rows_of_a_schema_are_served_across_papers(root):
     put(root, OTHER, "rows", newer, at="2026-12-24T01:00:00Z")
     put(root, OTHER, "rows", {"work_id": OTHER}, version="v2", at="2026-12-24T02:00:00Z", status="skipped")
     derived = serve.Derived(root)
-    assert derived.rows() == {"schemas": [{"schema": "scores", "tables": {"score": 3, "tool": 1}, "papers": 2}]}
+    # two schema files can share a name: each is listed by its sha256, with the papers that have its rows
+    assert derived.rows() == {"schemas": [
+        {"schema": "scores", "schema_sha256": "", "tables": {"score": 1}, "papers": 1, "work_ids": [OTHER]},
+        {"schema": "scores", "schema_sha256": "0" * 64, "tables": {"score": 2, "tool": 1}, "papers": 1,
+         "work_ids": [PAPER]},
+    ]}  # fmt: skip
     assert derived.rows(schema="other") == {"schemas": []}
+    assert derived.rows(schema_sha256="0" * 64, table="score")["total"] == 2
+    assert "stored" not in derived.rows(table="score")["rows"][0]
+    assert derived.rows(table="score", work_id=OTHER, stored=True)["rows"][0]["stored"] == newer["rows"][0]["fields"]
     seen = derived.rows(table="score")
     assert seen["total"] == 3 and [r["work_id"] for r in seen["rows"]] == [OTHER, PAPER, PAPER]
     assert seen["rows"][0]["fields"] == {"value": "0.5", "tool": "Tool R"} and seen["rows"][0]["version"] == "v1"

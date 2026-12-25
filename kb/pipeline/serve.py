@@ -458,21 +458,33 @@ class Derived:
         }
 
     def rows(
-        self, schema: str = "", table: str = "", work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0
+        self,
+        schema: str = "",
+        table: str = "",
+        work_id: str = "",
+        text: str = "",
+        limit: int = PAGE,
+        offset: int = 0,
+        stored: bool = False,
+        schema_sha256: str = "",
     ) -> dict[str, Any]:
         """The rows of a schema's tables across papers: each paper's newest stored rows of each
-        schema. With no table, what there is: each schema, its tables and how many rows and papers."""
+        schema. With no table, what there is: each schema file (two can share a name, so by its
+        sha256 too), its tables, how many rows, and the papers that have rows of it. `stored` adds
+        each field as it is stored, with its address, origin and the place that quotes it."""
         listing = self.listing().get("rows", {})
         works = [self.work_id(work_id)] if work_id else sorted(listing)
         found: list[dict[str, Any]] = []
         for work in works:
             for env in self.outputs(work, "rows"):
                 name = env.payload.get("schema_name", "")
+                sha = env.payload.get("schema_sha256", "")
                 for n, row in enumerate(env.payload.get("rows", [])):
                     fields = row.get("fields", {})
                     found.append({
                         "work_id": work,
                         "schema": name,
+                        "schema_sha256": sha,
                         "table": row.get("table", ""),
                         "row": n,
                         "version": env.version,
@@ -480,15 +492,27 @@ class Derived:
                         "fields": {f: v.get("value", "") for f, v in fields.items()},
                         "not_from_a_cell": {f: v["origin"] for f, v in fields.items() if v.get("origin")},
                         "given_as_text": {f: v.get("quoted_in") for f, v in fields.items() if v.get("given")},
+                        **({"stored": fields} if stored else {}),
                     })  # fmt: skip
-        found = [r for r in found if not schema or r["schema"] == schema]
+        found = [
+            r
+            for r in found
+            if (not schema or r["schema"] == schema) and (not schema_sha256 or r["schema_sha256"] == schema_sha256)
+        ]
         if not table:
-            by: dict[str, dict[str, Any]] = {}
+            by: dict[tuple[str, str], dict[str, Any]] = {}
             for row in found:
-                entry = by.setdefault(row["schema"], {"schema": row["schema"], "tables": {}, "papers": set()})
+                entry = by.setdefault(
+                    (row["schema"], row["schema_sha256"]),
+                    {"schema": row["schema"], "schema_sha256": row["schema_sha256"], "tables": {}, "papers": set()},
+                )
                 entry["tables"][row["table"]] = entry["tables"].get(row["table"], 0) + 1
                 entry["papers"].add(row["work_id"])
-            return {"schemas": [{**e, "papers": len(e["papers"])} for _, e in sorted(by.items())]}
+            return {
+                "schemas": [
+                    {**e, "papers": len(e["papers"]), "work_ids": sorted(e["papers"])} for _, e in sorted(by.items())
+                ]
+            }
         words = text.lower().split()
         kept = [
             r

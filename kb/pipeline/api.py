@@ -255,16 +255,26 @@ def operations(derived: Derived, archive: Archive) -> dict[str, Operation]:
 
     @operation
     def rows(
-        schema: str = "", table: str = "", work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0
+        schema: str = "",
+        table: str = "",
+        work_id: str = "",
+        text: str = "",
+        limit: int = PAGE,
+        offset: int = 0,
+        stored: bool = False,
+        schema_sha256: str = "",
     ) -> dict[str, Any]:
         """The rows that a schema file's tables were filled with from papers (a run given --schema).
-        With no table: each schema, its tables and how many rows and papers each has. With a table:
+        With no table: each schema file, its sha256, its tables, how many rows it has and the ids of
+        the papers that have rows of it; schema_sha256 keeps one schema file, since two can share a
+        name. With a table:
         its rows across papers, each field as printed; text keeps rows where every word is in some
         field; work_id keeps one paper. not_from_a_cell names the fields read from a figure or text of the
         extraction; given_as_text names the fields the reader copied from the paper's text, each with the
         passage or table that prints it (a row read from running text has every field there).
-        The address of each value is in the stored output: output(work_id, "rows")."""
-        return served(derived.rows, schema, table, work_id, text, limit, offset)
+        stored adds each field as it is stored: its value, its address in the archived file, its
+        origin and the place that quotes it."""
+        return served(derived.rows, schema, table, work_id, text, limit, offset, stored, schema_sha256)
 
     @operation
     def corpus_names(
