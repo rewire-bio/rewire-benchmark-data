@@ -26,9 +26,11 @@ def fetched(request: str, folder: Path) -> dict:
     """An archive agent that finds PMC1 and PMC2 (PMC2 twice under one work id), and nothing else."""
     if request == "PMC9":
         raise OSError("no network")
-    if request == "PMC7":
-        return {"status": "not_found", "work_id": None, "reason": "no full text passed the byte check"}
     folder.mkdir(parents=True, exist_ok=True)
+    if request == "PMC7":  # the agent writes a manifest for a paper it does not find, too
+        missing = {"status": "not_found", "work_id": None, "reason": "no full text passed the byte check"}
+        (folder / "manifest.json").write_text(json.dumps(missing))
+        return missing
     (folder / "article.xml").write_text("<article/>")
     files = [
         {"key": "article.xml", "role": "article-xml", "sha256": SHA, "bytes": 10},
@@ -97,7 +99,7 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path) -> Non
     assert "- pmc:PMC2: prints no table in the files collected, so it gave no rows." in report
     assert "- pmc:PMC5: not collected (not_found). no article file among the files fetched" in report
     assert "- PMC9: not collected (error). OSError: no network" in report
-    # a second run fetches nothing that was fetched before
+    # a second run fetches nothing that was fetched before, and asks again for what was not found
     asked: list[str] = []
     curate.curate(papers, schema_file, out, run, archive=lambda r, f: asked.append(r) or fetched(r, f))
     assert asked == ["PMC7", "PMC9"]

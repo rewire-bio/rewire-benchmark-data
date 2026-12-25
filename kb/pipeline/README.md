@@ -213,11 +213,11 @@ It joins three steps that exist on their own: the archive agent's open sources f
 `--model <provider>:<model>` (default `subscription:claude-sonnet-5-5`, which runs on the Claude
 sign-in of the machine and spends nothing), or `PIPELINE_ROWS` when set.
 
-The example is ten open-access papers on perovskite solar cells and one that prints no table. On
-25 December 2026 it collected all eleven in about fifteen minutes and wrote 90 device rows from ten of
-them, with efficiency, voltage, current density and fill factor as printed and the absorber material
-read from the text for six papers. Run with no schema, the same papers gave 104 rows under a schema the
-reader proposed (one table of device performance with twelve fields).
+The example is ten open-access papers on perovskite solar cells that print device tables, chosen for
+that, and one that prints none. Run with the example schema it wrote 90 device rows from the ten, with
+efficiency, voltage, current density and fill factor as printed and the absorber material read from the
+text for six papers. Run with no schema, it wrote 104 rows under a schema the reader proposed (one table
+of device performance with twelve fields).
 
 What it does not do yet: read values printed only in the text or in a figure (a paper with no table
 gives no rows, and the report says so), or fetch a paper that is not open access.

@@ -13,7 +13,8 @@ With no schema file, step 2 first proposes one from the tables the papers print
 to fill the edited schema.
 
 Everything is kept under `<out>`, and a second run takes up where the first stopped: a paper
-already collected is not fetched again, and a stage output already stored is reused.
+collected before is not fetched again (one not found before is asked for again), and a stage
+output already stored is reused.
 """
 
 from __future__ import annotations
@@ -63,8 +64,10 @@ def collect(papers: list[str], out: Path, archive: Archive) -> list[dict[str, An
     for request in papers:
         folder = out / "collect" / re.sub(r"[^A-Za-z0-9._-]+", "_", request)
         stored = folder / "manifest.json"
+        kept = json.loads(stored.read_text()) if stored.is_file() else {}
         try:
-            manifest = json.loads(stored.read_text()) if stored.is_file() else archive(request, folder)
+            # a paper not found the last time is asked for again: the failure may have been the network's
+            manifest = kept if kept.get("status") == "archived" else archive(request, folder)
         except Exception as error:  # one paper's failure must not stop the others
             manifest = {"status": "error", "reason": f"{type(error).__name__}: {error}"}
         files = []
