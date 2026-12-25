@@ -221,7 +221,7 @@ def alone(
 
     # A refused label that differs from another label of its table or figure only in a number ("bar 1"
     # beside "bar 2" to "bar 6") counts places, not conditions: each may stand for a system the figure
-    # does not name, so it says nothing of whose values these are.
+    # does not name, and a table or figure that has one is left alone.
     def said_by(record: Any) -> set[str]:
         return {casting.squash(str(x)) for x in [record.system or "", *record.labels] if x}
 
@@ -231,19 +231,20 @@ def alone(
             if label != (stem := label.rstrip("0123456789")):
                 numbered.setdefault((place_of(record), stem), set()).add(label)
 
-    def told(record: Any) -> bool:
+    def counted(record: Any) -> bool:
         place = place_of(record)
-        conditions = {
-            x for x in said_by(record) & refused if len(numbered.get((place, x.rstrip("0123456789")), ())) < 2
-        }
-        return bool(conditions) or bool(record_id and decided[record.pred_id].system == record_id)
+        return any(len(numbered.get((place, x.rstrip("0123456789")), ())) > 1 for x in said_by(record) & refused)
 
+    def told(record: Any) -> bool:
+        return bool(said_by(record) & refused) or bool(record_id and decided[record.pred_id].system == record_id)
+
+    # a place is taken when every value is nameless, none is counted, and one says what the subjects are
     places: dict[tuple[str, str], list[bool]] = {}
     for record in extraction.records:
         if (place := place_of(record)) is not None:
             was = places.get(place, [True, False])
-            free = was[0] and nameless(record)
-            places[place] = [free, free and (was[1] or told(record))]
+            free = was[0] and nameless(record) and not counted(record)
+            places[place] = [free, was[1] or told(record)]
     taken = {r.pred_id for r in extraction.records if all(places.get(place_of(r) or ("", ""), [False]))}
     if not taken:
         return extraction, links
