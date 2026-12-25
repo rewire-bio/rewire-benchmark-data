@@ -232,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--works", type=Path, default=works_mod.WORKS, help="works list built in this repository")
         p.add_argument("--index", type=Path, help="the bucket's index/ folder; used instead of --works")
         p.add_argument("--without", help="only papers with no stored output of this stage at its current version")
+        p.add_argument("--any-version", action="store_true", help="with --without: an output of any version counts")
     again = sub.add_parser("reindex", help="write a stage's indexes again from the outputs stored under the root")
     again.add_argument("stage")
     again.add_argument("--root", type=Path, default=ROOT / ".pipeline")
@@ -384,7 +385,10 @@ def main(argv: list[str] | None = None) -> int:
         # After the part is taken, so a run that continues an earlier one keeps that run's parts.
         done = stages[resolve(args.without, stages)]
         held = Store(args.root)
-        works = [w for w in works if not held.path(done.folder, done.version(), w.work_id).is_file()]
+        versions = [done.version()]
+        if args.any_version:
+            versions = sorted(p.name for p in (args.root / "derived" / done.folder).glob("*") if p.is_dir())
+        works = [w for w in works if not any(held.path(done.folder, v, w.work_id).is_file() for v in versions)]
     if args.command == "sources":
         if args.keys:
             rows = sorted(

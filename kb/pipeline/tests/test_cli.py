@@ -145,6 +145,13 @@ def test_without_leaves_out_papers_whose_stage_output_is_stored(tmp_path, capsys
     capsys.readouterr()
     assert cli.main(chosen) == 0
     assert capsys.readouterr().out == ""
+    # an output of an older version does not count, unless any version is asked for
+    folder = next(p for p in (tmp_path / "derived").glob("*/*") if any(p.glob("*.json")))
+    folder.rename(folder.with_name("older"))
+    assert cli.main(chosen) == 0
+    assert capsys.readouterr().out == "src-x\n"
+    assert cli.main([*chosen, "--any-version"]) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_run_and_sources_from_the_bucket_index(tmp_path, capsys, fake_stages, works):
