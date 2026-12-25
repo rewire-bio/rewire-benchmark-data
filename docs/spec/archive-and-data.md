@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.12, 2026-12-25. Owner: Tim Richardson.
+Version 3.13, 2026-12-25. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -582,6 +582,7 @@ derived/<folder>/<version>/<derived file name>.<table>.parquet   its payload as 
 derived/<folder>/<version>/_tables.jsonl                         one line per table file: file, rows,
                                                                  sha256, row hash, sha256 of its envelope
 derived/corpus/current/<version>/<input hash>/current.parquet   for each work and stage, the version to read
+derived/corpus/tables/<version>/<input hash>/<table>.parquet    every paper's rows of a table as one file
 ```
 
 - The envelope stays the stored output of a stage. A table file is a copy of its payload in another shape,
@@ -601,15 +602,21 @@ derived/corpus/current/<version>/<input hash>/current.parquet   for each work an
   `derived/corpus/current/current.json` points at the copy to read, as for every pass. The table builder
   writes it, after it has written the table files of a run. A query over papers reads the versions it
   names, never every version a folder holds.
-- Tables over all works (counts of names, groups of names, topics, and one file per table for a reader
-  that cannot open hundreds of small files) are whole-corpus outputs under `derived/corpus/`
-  (section 6.3), in the same format. The site's one published file (P14) is built from these tables.
+- A paper's files are what is written; a question over all papers reads one file for each table. The
+  whole-corpus pass `tables` (section 6.3) holds them: `<table>.parquet` with the rows of every paper's
+  file that `current` names, sorted, under the input hash of that `current`, with a manifest that gives
+  each file's sha256, bytes and rows. The table builder writes it after `current`. A reader uses it
+  only while its input hash is the one `current` points at, and otherwise reads the papers' own
+  files, so an answer is the same either way.
+- Other tables over all works (counts of names, groups of names, topics) are whole-corpus outputs
+  under `derived/corpus/` too, in the same format. The site's one published file (P14) is built from
+  these tables.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | P16 | A table file MUST be built only from the envelope beside it, by one builder, and MUST be listed in `_tables.jsonl` with the sha256 of that envelope. A file that is not listed, or whose envelope has another hash, MUST NOT be read. Deleting every table file and building again MUST give the same rows. | `kb/pipeline/tests/test_tables.py::test_rule_a_table_is_built_from_the_envelope_beside_it_and_read_only_when_listed_with_its_hash` |
 | P17 | A table of extracted data MUST meet rule P14's limits: named columns only, no text longer than a short quote, no `eval`. The text of the corpus and the vectors of passages MUST be written only beside the outputs of the structure and embedding stages, which are private (L3, C6); publishing takes the tables of the other stages by name and nothing from those two. | Gap G19 (the tables of the structure and embedding stages are not built). `kb/pipeline/tests/test_tables.py::test_rule_the_tables_hold_what_the_export_holds_and_nothing_of_the_text` |
-| P18 | Building a table twice from the same envelope MUST give the same rows: rows are sorted, and `_tables.jsonl` records a hash of them. A check MUST rebuild a sample of works and compare those hashes, and MUST compare the answers of the API's queries over the files with the same queries over the envelopes. | Gap G19 (the check does not compare the API's answers yet). `kb/pipeline/tests/test_tables.py::test_rule_a_check_makes_the_rows_again_and_compares` |
+| P18 | Building a table twice from the same envelope MUST give the same rows: rows are sorted, and `_tables.jsonl` records a hash of them. A check MUST rebuild a sample of works and compare those hashes, and MUST compare the answers of the API's queries over the files with the same queries over the envelopes. The one file of a table MUST hold the rows of the papers' files it was made from, no more and no fewer, and the check MUST compare them. | Gap G19 (the check does not compare the API's answers yet). `kb/pipeline/tests/test_tables.py::test_rule_a_check_makes_the_rows_again_and_compares` |
 
 ### 8.2 What each stage must do
 
@@ -674,7 +681,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `index/` | 2 | `archive-build.yml` | In force |
 | `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link reads it behind a setting, the metric step and the agents not yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
-| `derived/corpus/<pass>/` | 2 and 3 | The whole-corpus passes, and the table builder for `current/` and the one-file-per-table copies | Sections 6.3 and 8.1.2. `current/` is written by `pipeline tables`; the rest not yet (G18, G19) |
+| `derived/corpus/<pass>/` | 2 and 3 | The whole-corpus passes, and the table builder for `current/` and the one-file-per-table copies | Sections 6.3 and 8.1.2. `current/` and `tables/` are written by `pipeline tables`; the rest not yet (G18, G19) |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
 | `backups/git/<owner>/<repository>/<run id>/` | None | `repo-backup.yml` | Every ref of a repository as one git bundle, never overwritten |
 | `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
@@ -718,7 +725,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G16 | A value read from a figure image has no address finer than the figure, and some extraction records from text or figures carry none at all; these are named by extraction record only. The `rows` stage counts them (`uncelled_without_an_address`). | Every extraction record carrying an `Address` |
 | G17 | The source store is kept in the bucket for 48 of 719 papers (25 December); the rest were built and thrown away, so stored mentions point into documents that are stored nowhere. No workflow runs the passes when a work is added. | The structure stage's output kept for every work, and one workflow after the archive build that runs each per-work pass with no stored output and then the whole-corpus passes |
 | G18 | No pass writes a whole-corpus output in the layout of section 6.3 (the tables over all mentions are built on the machine that serves them). The embed stage writes its vectors beside its envelope (P15) but no workflow runs it yet. | The first whole-corpus pass and the embeddings stage, each with tests for C4 to C6 and P15 |
-| G19 | `pipeline tables` (`kb/pipeline/tables.py`) writes the table files of the extracted data beside the envelopes and the pass `current`, and the API asks DuckDB over them. Not built: the tables of passages, cells and vector rows beside the structure and embedding stages; a check that compares the API's answers over the files with the same over the envelopes; the one-file-per-table copies. The extracted data is still published as the one SQLite file of rule P14, written from the envelopes. | Those tables, that check, and the published file built from the tables |
+| G19 | `pipeline tables` (`kb/pipeline/tables.py`) writes the table files of the extracted data beside the envelopes and the pass `current`, and the API asks DuckDB over them. Not built: the tables of passages, cells and vector rows beside the structure and embedding stages; a check that compares the API's answers over the files with the same over the envelopes. The extracted data is still published as the one SQLite file of rule P14, written from the envelopes. | Those tables, that check, and the published file built from the tables |
 
 ## 12. Standards
 

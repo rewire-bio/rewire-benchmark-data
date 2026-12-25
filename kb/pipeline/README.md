@@ -140,7 +140,9 @@ table of `export.TABLES`, named `<paper>.<table>.parquet`, each listed in the ve
 8.1.2). The stored outputs stay the source of truth: a table file is built from the output beside it
 and is read only while that output's hash is the one listed. The run then writes the whole-corpus
 pass `current` (`derived/corpus/current/`), which names the one output to read for each work and
-stage, so a question over papers never reads two versions of one paper.
+stage, so a question over papers never reads two versions of one paper, and the pass `tables`
+(`derived/corpus/tables/`), one file for each table with every paper's rows, which is what a question
+over all papers reads (the papers' own files answer when it is not there or is out of date).
 
 ```sh
 uv run pipeline tables --root .pipeline            # build what is missing

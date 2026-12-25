@@ -108,6 +108,7 @@ def test_rule_the_tables_hold_what_the_export_holds_and_nothing_of_the_text(root
 
 def test_rule_a_check_makes_the_rows_again_and_compares(root, capsys):
     """Rule P18: the same envelope gives the same rows; a file or a listing that differs is reported."""
+    assert tables.check(root) == {"checked": 0, "wrong": []}  # nothing built, nothing to compare
     tables.build(root)
     assert cli.main(["tables", "--root", str(root), "--check"]) == 0
     whole = json.loads(capsys.readouterr().out)
@@ -118,16 +119,19 @@ def test_rule_a_check_makes_the_rows_again_and_compares(root, capsys):
     lines = sorted(tables.listed(folder).items())[-1][1]
     value = next(line for line in lines if line["table"] == "value")
     tables.write_parquet(folder / value["file"], tables.columns("value"), [])
-    assert tables.check(root)["wrong"] == [
-        f"{(folder / value['file']).relative_to(root)}: the file is not the one listed"
-    ]
+    wrong = tables.check(root)["wrong"]
+    assert wrong[0] == f"{(folder / value['file']).relative_to(root)}: the file is not the one listed"
+    # the one file of the table no longer holds what the papers' files hold, and that is said too
+    assert wrong[1].startswith("derived/corpus/tables/") and wrong[1].endswith("rows differ from the papers' files")
+    assert len(wrong) == 2
     text = (folder / tables.LISTED).read_text()
     (folder / tables.LISTED).write_text(
         text.replace(value["row_hash"], "0" * 64).replace('"table": "value"', '"table": "value"')
     )
     assert "its rows are not the envelope's" in tables.check(root)["wrong"][0]
     (folder / tables.LISTED).write_text(text.replace('"table": "value"', '"table": "record"'))
-    assert "listed, ['value'] made" in tables.check(root)["wrong"][0]
+    wrong = tables.check(root)["wrong"]
+    assert "listed, ['value'] made" in wrong[0] and "all rows differ" in wrong[-1]
     assert cli.main(["tables", "--root", str(root), "--check", "--sample", "50"]) == 1
     capsys.readouterr()
     assert cli.main(["tables", "--root", str(root), "--again"]) == 0
@@ -198,3 +202,40 @@ def test_the_tables_are_operations_of_the_api_and_the_free_query_stays_on_this_m
     assert api.answer(found, "table_rows", {"table": "value", "work_id": PAPER, "limit": "1"})[1]["total"] == 3
     public = api.operations(serve.Derived(root, text=False), api.Archive(None))
     assert "query" not in public and {"tables_overview", "table_rows"} <= set(public)
+
+
+def test_one_file_for_each_table_is_read_when_it_was_made_from_what_is_current(root):
+    """Section 8.1.2: the pass `tables` holds each table as one file, made whole from the papers'
+    files that `current` names. It is read only while it stands for what is current; without it,
+    or after a paper is added and before the next build, the papers' own files answer."""
+    seen = tables.build(root)
+    out = root / seen["merged"]
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["pass"] == "tables" and manifest["inputs"][0]["pass"] == "current"
+    read = tables.Tables(root)
+    one = {t["table"]: (t["files"], t["rows"]) for t in read.overview()["tables"]}
+    assert {files for files, _ in one.values()} == {1}
+    assert {name: rows for name, (_, rows) in one.items()} == {
+        name.removesuffix(".parquet"): said["rows"] for name, said in manifest["files"].items()
+    }
+    assert manifest["files"]["value.parquet"]["from"] == 2
+    before = (out / "value.parquet").read_bytes()
+    assert tables.build(root)["merged"] == seen["merged"] and (out / "value.parquet").read_bytes() == before
+    # the pointer gone: the papers' files answer, with the same rows
+    (root / "derived" / "corpus" / "tables" / "current.json").rename(root / "kept.json")
+    many = {t["table"]: (t["files"], t["rows"]) for t in read.overview()["tables"]}
+    assert many["value"] == (2, one["value"][1]) and {n: r for n, (_, r) in many.items()} == {
+        n: r for n, (_, r) in one.items()
+    }
+    (root / "kept.json").rename(root / "derived" / "corpus" / "tables" / "current.json")
+    # a file of it gone: not read
+    (out / "value.parquet").rename(out / "value.kept")
+    assert tables.Tables(root).overview()["tables"][-1]["files"] == 2
+    (out / "value.kept").rename(out / "value.parquet")
+    # a paper's output changes: `current` moves on, and the old one file is not read for it
+    put(root, OTHER, "cast", {"work_id": OTHER, "members": [], "data": []})
+    rows = tables.current_rows(serve.Derived(root, text=False))
+    tables.write_current(root, rows)
+    assert {t["files"] for t in tables.Tables(root).overview()["tables"]} != {1}
+    assert tables.build(root)["merged"] != seen["merged"]
+    assert {t["files"] for t in tables.Tables(root).overview()["tables"]} == {1}
