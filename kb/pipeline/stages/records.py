@@ -219,16 +219,24 @@ def alone(
             return False
         return not d.system or d.system == record_id
 
-    # Refused labels that differ only in a number ("bar 1" to "bar 6") count places, not conditions:
-    # each may stand for a system the figure does not name, so they say nothing of whose values these are.
-    stems: dict[str, set[str]] = {}
-    for label in refused:
-        stems.setdefault(label.rstrip("0123456789"), set()).add(label)
-    counted = {label for stem, group in stems.items() if len(group) > 1 for label in group}
+    # A refused label that differs from another label of its table or figure only in a number ("bar 1"
+    # beside "bar 2" to "bar 6") counts places, not conditions: each may stand for a system the figure
+    # does not name, so it says nothing of whose values these are.
+    def said_by(record: Any) -> set[str]:
+        return {casting.squash(str(x)) for x in [record.system or "", *record.labels] if x}
+
+    numbered: dict[tuple[tuple[str, str] | None, str], set[str]] = {}
+    for record in extraction.records:
+        for label in said_by(record):
+            if label != (stem := label.rstrip("0123456789")):
+                numbered.setdefault((place_of(record), stem), set()).add(label)
 
     def told(record: Any) -> bool:
-        said = {casting.squash(str(x)) for x in [record.system or "", *record.labels] if x} & refused
-        return bool(said - counted) or bool(record_id and decided[record.pred_id].system == record_id)
+        place = place_of(record)
+        conditions = {
+            x for x in said_by(record) & refused if len(numbered.get((place, x.rstrip("0123456789")), ())) < 2
+        }
+        return bool(conditions) or bool(record_id and decided[record.pred_id].system == record_id)
 
     places: dict[tuple[str, str], list[bool]] = {}
     for record in extraction.records:
