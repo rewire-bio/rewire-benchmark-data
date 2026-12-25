@@ -156,6 +156,64 @@ def matcher_from(links: BaseModel | None, ranked: Any, candidates: Any = None) -
     return matcher
 
 
+def place_of(record: Any) -> tuple[str, str] | None:
+    """The table or figure a value was read from; None for a result stated in the text."""
+    extra = record.model_extra or {}
+    name = record.table_ref or extra.get("figure_id") or extra.get("caption") or extra.get("context") or ""
+    return None if record.kind == "text" else (record.file or "", " ".join(str(name).split())[:200])
+
+
+def alone(extraction: Extraction, links: BaseModel | None, cast: Cast) -> tuple[Extraction, BaseModel | None]:
+    """The paper's one own system, given to the tables and figures that name no system at all.
+
+    A paper that introduces one system and prints a figure of its sensitivity by cohort names the
+    system nowhere in the figure: the rows are cohorts, the columns measures. Where the cast lists
+    exactly one own system that is no variant of another, and no value of a table or figure names
+    any system (none holds a cast member, the link stage found no record and read no name for any
+    of them), the values are that system's. They link as the paper's other values of that system do.
+    A table in which some row names a system is left as it is: its other rows are something else."""
+    own = [m for m in cast.members if m.own and not m.variant_of.strip()]
+    if not isinstance(links, Links) or len(own) != 1:
+        return extraction, links
+    lead = own[0].name
+    names = casting.Names(cast.members)
+    decided = {d.pred_id: d for d in links.decisions}
+
+    def nameless(record: Any) -> bool:
+        d = decided.get(record.pred_id)
+        outside = ((record.model_extra or {}).get("cast") or {}).get("outside")
+        return bool(outside and d is not None and not d.system and not (d.named or "").strip())
+
+    places: dict[tuple[str, str], bool] = {}
+    for record in extraction.records:
+        if (place := place_of(record)) is not None:
+            places[place] = places.get(place, True) and nameless(record)
+    taken = {r.pred_id for r in extraction.records if places.get(place_of(r) or ("", ""))}
+    if not taken:
+        return extraction, links
+    # the record the paper's other values of this system were linked to, when they agree on one
+    of_lead = [
+        decided[r.pred_id].system
+        for r in extraction.records
+        if r.pred_id in decided and decided[r.pred_id].system and lead in [names.held(str(x)) for x in r.labels]
+    ]
+    record_id = of_lead[0] if len(set(of_lead)) == 1 else None
+    why = "no label of the table or figure names a system; the paper's one own system"
+    records = [
+        r.model_copy(update={"system": lead, "labels": [lead, *r.labels], "cast": {"member": lead, "alone": True}})
+        if r.pred_id in taken
+        else r
+        for r in extraction.records
+    ]
+    decisions = [
+        d.model_copy(update={"system": record_id, "named": None if record_id else lead, "why": why})
+        if d.pred_id in taken
+        else d
+        for d in links.decisions
+    ]
+    return extraction.model_copy(update={"records": records}), links.model_copy(update={"decisions": decisions})
+
+
 def unlisted(extraction: Extraction, links: BaseModel | None) -> tuple[Extraction, list[dict[str, Any]]]:
     """The extraction without the values that would start a new system on a label nobody took for one.
 
@@ -265,6 +323,8 @@ class RecordsStage(Stage):
             if isinstance(cast, Cast):
                 # the paper's systems, listed once: a read subject that names none gives way to a label that does
                 extraction = casting.applied(extraction, cast)
+                extraction, alone_links = alone(extraction, inputs.get("link"), cast)
+                inputs = {**inputs, **({"link": alone_links} if alone_links is not None else {})}
                 extraction, unnamed = unlisted(extraction, inputs.get("link"))
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
