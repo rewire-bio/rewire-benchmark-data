@@ -293,6 +293,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also read the values each paper's figures print and fit them to the schema (about 90 s a paper)",
     )
+    cur.add_argument(
+        "--knowledge",
+        default="",
+        help="a knowledge base of papers already read, which the session that joins names may ask: the address "
+        "of a server that offers the read API (https://.../), or a pipeline root on this machine",
+    )
+    cur.add_argument("--index", type=Path, help="with --knowledge <root>: the bucket's index/ folder")
     base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
     base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
@@ -407,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         done = curate.curate(
             args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
             supplements=args.supplements, supplement_rows=args.supplement_rows, figures=args.figures,
+            knowledge=args.knowledge, index=args.index,
         )  # fmt: skip
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())

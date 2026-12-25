@@ -185,7 +185,7 @@ def by_the_reader(papers: list[tuple[str, Any]], wanted: str, cap_usd: float) ->
 
 
 def said_by_the_reader(
-    kinds: dict[str, list[dict[str, Any]]], defined: list[tuple[str, str]], cap_usd: float
+    kinds: dict[str, list[dict[str, Any]]], defined: list[tuple[str, str]], cap_usd: float, knowledge: Any = None
 ) -> list[dict[str, Any]]:
     """The names that denote one thing, said by the agent that reads tables (PIPELINE_ROWS)."""
     from kb.pipeline import legacy
@@ -195,7 +195,8 @@ def said_by_the_reader(
     agent = rows.chosen()
     if agent is None:
         return []
-    return same.groups(kinds, defined, step.runner(*agent, legacy.KB / "experiments/.cache/agent", cap_usd))
+    runner = step.runner(*agent, legacy.KB / "experiments/.cache/agent", cap_usd)
+    return same.groups(kinds, defined, runner, knowledge)
 
 
 def defined_in(
@@ -259,7 +260,7 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
            propose: Propose = by_the_reader, same: Same = said_by_the_reader,
            supplements: bool = False, supplement_rows: int = SUPPLEMENT_ROWS,
-           figures: bool = False) -> dict[str, Any]:  # fmt: skip
+           figures: bool = False, knowledge: str = "", index: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
@@ -273,6 +274,11 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
              "--all", "--schema", str(schema_file), "--schema-only", "--text", "--workers", str(workers),
              "--cap-usd", str(cap_usd), *(["--figures"] if figures else [])])  # fmt: skip
     rows, left = without_listings(database.stored_rows(root, sha), out, supplement_rows)
+    if knowledge:  # the session that joins names may ask a knowledge base of papers already read
+        from kb.pipeline.agent import knowledge as knowledge_mod
+
+        asked, alone = knowledge_mod.opened(knowledge, index), same
+        same = lambda kinds, defined, cap: alone(kinds, defined, cap, asked)  # type: ignore[call-arg]  # noqa: E731
     try:
         groups, unjoined = same_names(out, schema, rows, collected, same, cap_usd), ""
     except Exception as error:  # the rows are read: a naming session that fails must not cost the database
