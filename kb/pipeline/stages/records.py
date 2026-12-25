@@ -22,7 +22,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import arrows, data_records, headings, legacy, readings
+from kb.pipeline import arrows, data_records, directions, headings, legacy, readings
 from kb.pipeline.agent import blocks, harness, step
 from kb.pipeline.agent import cast as casting
 from kb.pipeline.contracts import Cast, EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
@@ -39,6 +39,9 @@ RESULTS = [legacy.KB / "intake/results.py", legacy.KB / "intake/prompts/results.
 GATE = "PIPELINE_RESULTS_GATE"
 
 
+DIRECTIONS = (
+    "PIPELINE_DIRECTIONS"  # set to 0: the paper is not asked which way is better where the concept does not say
+)
 DATA_RECORDS = "PIPELINE_DATA_RECORDS"  # set to 1: the data the cast lists becomes dataset and benchmark records
 
 
@@ -47,6 +50,16 @@ def data_named(environ: dict[str, str] | None = None) -> bool:
     (kb/pipeline/data_records.py): only when PIPELINE_DATA_RECORDS is set, and the cast lists data."""
     return ((os.environ if environ is None else environ).get(DATA_RECORDS) or "").strip().lower() not in (
         "",
+        "0",
+        "off",
+        "false",
+    )
+
+
+def directed(environ: dict[str, str] | None = None) -> bool:
+    """Whether a result whose concept gives no direction is asked of the paper (kb/pipeline/directions.py):
+    yes, unless PIPELINE_DIRECTIONS is set to 0, off or false."""
+    return ((os.environ if environ is None else environ).get(DIRECTIONS) or "1").strip().lower() not in (
         "0",
         "off",
         "false",
@@ -209,6 +222,7 @@ class RecordsStage(Stage):
         agent = step.chosen()
         gate = {**({} if gated() else {"results_gate": "off"}), **reader(), **cast_setting()}
         gate = {**gate, **({"data_records": "on"} if data_named() else {})}
+        gate = {**gate, **({"directions": "on"} if directed() else {})}
         if not agent:
             return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
@@ -228,6 +242,7 @@ class RecordsStage(Stage):
             # how a value is held against the paper's cast
             *([Path(casting.__file__)] if cast_setting() else []),
             *([Path(data_records.__file__), legacy.KB / compare_stage.CHECK] if data_named() else []),
+            *([Path(directions.__file__), directions.PROMPT] if directed() else []),
             legacy.KB / WRITER,
             *SYSTEMS,
             *RESULTS,
@@ -338,6 +353,11 @@ class RecordsStage(Stage):
                 metrics=metrics,
                 **({"data": named.of} if named else {}),
             )
+            if directed():
+                # a proportion or a ratio has no direction of its own: the paper's is asked for
+                ask = ctx.settings.get("directions", directions.asked)
+                out["records"], gained = ask(out["records"], doc["records"], title, session)
+                out["counts"] = {**out["counts"], **({"direction_from_paper": gained} if gained else {})}
         except (llm.BudgetExceeded, harness.BudgetExceeded) as stop:
             raise Stop(str(stop)) from stop
         except Exception as error:
