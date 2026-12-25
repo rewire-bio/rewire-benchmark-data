@@ -1,0 +1,345 @@
+"""Small table files beside each stage output, and questions asked of many papers' files at once.
+
+Tim, 25 December 2026: "a small index file in each papers folder and then querying multiple".
+Specification, section 8.1.2:
+
+    derived/<folder>/<version>/<paper>.json              the envelope: the stored output, and the truth
+    derived/<folder>/<version>/<paper>.<table>.parquet   its payload as a table (zstd)
+    derived/<folder>/<version>/_tables.jsonl             one line per table file: file, table, rows, sha256,
+                                                         row hash, and the envelope with its sha256
+    derived/corpus/current/<version>/<input hash>/       current.parquet: for each work and stage, the
+                                                         version to read (kb/pipeline/corpus_pass.py layout)
+
+`build` is the one builder (rule P16). It makes a table only from the envelope beside it, with the
+functions and columns the export uses (`export.ROWS`, `export.TABLES`), so a table holds named
+fields, no text longer than a short quote and no eval (rule P17). A column the export fills from
+all papers at once (a mention's `key`, a paper's `stored_as`) is empty here: it is not in the
+envelope, and belongs to a whole-corpus table. The source store and the vectors
+have no rows there, so nothing of a paper's text is written by this module. Rows are sorted and
+their hash is recorded, so building twice gives the same rows (rule P18); `check` rebuilds and
+compares. An envelope whose tables are listed with its hash is left alone, so a new paper costs
+its own files.
+
+`Tables` answers questions over every paper's files with DuckDB, which reads the files in place.
+It reads, for each work and stage, the version `current` names, and only a table file that
+`_tables.jsonl` lists with the hash of that envelope. It never builds.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from kb.pipeline import export
+from kb.pipeline.serve import MAX_PAGE, PAGE, Derived, NotServed, read_text
+from kb.pipeline.stage import fingerprint
+from kb.pipeline.store import VERSION_FILE
+
+LISTED = "_tables.jsonl"
+CURRENT = "current"
+CURRENT_FILE = "current.parquet"
+CURRENT_COLUMNS = ("work_id", "stage", "version", "file", "sha256")
+EVERY = ("work_id", "stage", "version", "head")  # on every row: the envelope it came from
+MAX_ROWS = 2000  # the most rows one query returns
+Rows = list[dict[str, Any]]
+
+
+def _duckdb() -> Any:
+    import duckdb
+
+    return duckdb
+
+
+def version() -> str:
+    return fingerprint([Path(__file__), Path(export.__file__)])
+
+
+def columns(table: str) -> tuple[str, ...]:
+    return (*EVERY, *export.TABLES[table])
+
+
+def write_parquet(path: Path, names: tuple[str, ...], rows: Rows) -> None:
+    db = _duckdb().connect()
+    db.execute(f"create table t({', '.join(f'"{c}" varchar' for c in names)})")
+    if rows:
+        db.executemany(f"insert into t values({', '.join('?' * len(names))})", [[r[c] for c in names] for r in rows])
+    db.execute(f"copy t to '{path}' (format parquet, compression zstd)")
+    db.close()
+
+
+def rows_of(stage: str, envelope: dict[str, Any], head: str) -> dict[str, Rows]:
+    """An envelope's payload as the rows of each table, sorted. One that did not end ok has none."""
+    found: dict[str, Rows] = {}
+    if envelope.get("status") != "ok":
+        return found
+    every = {"work_id": envelope["work_id"], "stage": stage, "version": envelope["version"], "head": head}
+    for table, row in export.ROWS[stage](envelope.get("payload") or {}):
+        cells = {f: export.cell(row.get(f)) for f in export.TABLES[table]}
+        found.setdefault(table, []).append({**every, **{f: None if v is None else str(v) for f, v in cells.items()}})
+    for rows in found.values():
+        rows.sort(key=lambda r: json.dumps(r, sort_keys=True))
+    return found
+
+
+def row_hash(rows: Rows) -> str:
+    return hashlib.sha256("\n".join(json.dumps(r, sort_keys=True) for r in rows).encode()).hexdigest()
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def listed(folder: Path) -> dict[str, list[dict[str, Any]]]:
+    """A version folder's `_tables.jsonl`: envelope file name -> the lines of its tables."""
+    by: dict[str, list[dict[str, Any]]] = {}
+    for line in (folder / LISTED).read_text().splitlines() if (folder / LISTED).is_file() else []:
+        row = json.loads(line)
+        by.setdefault(row["envelope"], []).append(row)
+    return by
+
+
+def head_of(folder: Path) -> str:
+    """The commit that made a version folder's outputs, which every row of its tables carries."""
+    return json.loads(read_text(folder / VERSION_FILE) or "{}").get("git_commit") or ""
+
+
+def build_folder(folder: Path, stage: str, again: bool = False) -> tuple[int, int, dict[str, int]]:
+    """Build the tables of every envelope in a version folder that has none listed with its hash.
+    Returns how many envelopes were written and left, and the rows written by table. A folder
+    gzipped to save room has no envelope file to build from."""
+    head = head_of(folder)
+    known = {} if again else listed(folder)
+    lines: list[dict[str, Any]] = []
+    written, left, counts = 0, 0, {}
+    for path in sorted(p for p in folder.glob("*.json") if not p.name.startswith("_")):
+        text = path.read_bytes()
+        digest = hashlib.sha256(text).hexdigest()
+        mine = known.get(path.name, [])
+        whole = all(r["envelope_sha256"] == digest and (not r["file"] or (folder / r["file"]).is_file()) for r in mine)
+        if mine and whole:
+            lines += mine
+            left += 1
+            continue
+        envelope = json.loads(text)
+        if "work_id" not in envelope or "created_at" not in envelope:
+            continue  # another kind of file is not an output
+        for old in folder.glob(f"{path.stem}.*.parquet"):
+            old.unlink()
+        tables = rows_of(stage, envelope, head)
+        for table, rows in sorted(tables.items()):
+            file = folder / f"{path.stem}.{table}.parquet"
+            write_parquet(file, columns(table), rows)
+            counts[table] = counts.get(table, 0) + len(rows)
+            lines.append({
+                "file": file.name, "table": table, "rows": len(rows), "sha256": sha256(file),
+                "row_hash": row_hash(rows), "envelope": path.name, "envelope_sha256": digest,
+            })  # fmt: skip
+        if not tables:  # an output with no rows is still listed, so that it is not built again
+            lines.append({"file": "", "table": "", "rows": 0, "sha256": "", "row_hash": row_hash([]),
+                          "envelope": path.name, "envelope_sha256": digest})  # fmt: skip
+        written += 1
+    if written or (folder / LISTED).is_file():
+        tmp = folder / (LISTED + ".tmp")
+        tmp.write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
+        tmp.replace(folder / LISTED)
+    return written, left, counts
+
+
+def current_rows(derived: Derived) -> Rows:
+    """For each work and stage, the stored output to read: the newest that ended ok (for the rows
+    stage, of each schema), with its file under the root and the file's sha256."""
+    found: Rows = []
+    for stage, works in derived.listing().items():
+        folder = derived.stages[stage].folder
+        for work_id in sorted(works):
+            for env in derived.outputs(work_id, stage):
+                tried = (
+                    derived.store.path(folder, env.version, work_id),
+                    derived.store.legacy_path(folder, env.version, work_id),
+                )
+                path = next((p for p in tried if p.is_file()), None)
+                if path is not None:  # a gzipped folder has no file to build from
+                    found.append({
+                        "work_id": work_id, "stage": stage, "version": env.version,
+                        "file": str(path.relative_to(derived.root)), "sha256": sha256(path),
+                    })  # fmt: skip
+    return sorted(found, key=lambda r: (r["stage"], r["work_id"], r["version"]))
+
+
+def write_current(root: Path, rows: Rows) -> Path:
+    """Write the whole-corpus pass `current` for these rows unless it is there, and point at it
+    (section 6.3, rule C5: whole, under the hash of its inputs, never changed in place)."""
+    inputs = [{k: r[k] for k in ("stage", "version", "work_id", "sha256")} for r in rows]
+    hashed = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
+    base = Path(root) / "derived" / "corpus" / CURRENT
+    out = base / version() / hashed
+    if not (out / "manifest.json").is_file():
+        out.mkdir(parents=True, exist_ok=True)
+        write_parquet(out / CURRENT_FILE, CURRENT_COLUMNS, rows)
+        file = out / CURRENT_FILE
+        manifest = {
+            "pass": CURRENT,
+            "version": version(),
+            "input_hash": hashed,
+            "inputs": inputs,
+            "files": {CURRENT_FILE: {"sha256": sha256(file), "bytes": file.stat().st_size}},
+            "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")  # last: without it, not finished
+    tmp = base / "current.tmp"
+    tmp.write_text(json.dumps({"version": version(), "input_hash": hashed}) + "\n")
+    tmp.replace(base / "current.json")
+    return out
+
+
+def folders(derived: Derived) -> list[tuple[str, Path]]:
+    """The version folders of the stages whose payload has tables."""
+    return [(stage, folder) for stage, folder in derived._folders() if stage in export.ROWS]
+
+
+def build(root: Path, again: bool = False) -> dict[str, Any]:
+    """Build the tables beside every envelope under `root` that lacks them, then say which version
+    of each work and stage is current. `again` builds every table anew."""
+    written, left, counts = 0, 0, {}
+    for stage, folder in folders(Derived(root, text=False)):
+        w, kept, made = build_folder(folder, stage, again)
+        written, left = written + w, left + kept
+        for table, n in made.items():
+            counts[table] = counts.get(table, 0) + n
+    rows = current_rows(Derived(root, text=False))
+    out = write_current(Path(root), rows)
+    return {
+        "envelopes_written": written,
+        "envelopes_unchanged": left,
+        "rows": dict(sorted(counts.items())),
+        "current": str(out.relative_to(root)),
+        "current_outputs": len(rows),
+    }
+
+
+def check(root: Path, sample: int = 0) -> dict[str, Any]:
+    """Rule P18: make the rows again from each listed envelope (every one, or the first `sample` of
+    each folder) and compare with the hash `_tables.jsonl` records and with the file's own hash."""
+    checked, wrong = 0, []
+    for stage, folder in folders(Derived(root, text=False)):
+        head = head_of(folder)
+        for name, lines in sorted(listed(folder).items())[: sample or None]:
+            checked += 1
+            path = folder / name
+            if not path.is_file() or sha256(path) != lines[0]["envelope_sha256"]:
+                wrong.append(f"{path.relative_to(root)}: the envelope is not the one its tables were built from")
+                continue
+            made = rows_of(stage, json.loads(path.read_text()), head)
+            said = {line["table"]: line for line in lines if line["table"]}
+            if set(made) != set(said):
+                wrong.append(f"{path.relative_to(root)}: tables {sorted(said)} listed, {sorted(made)} made")
+            for table in sorted(set(made) & set(said)):
+                file = folder / said[table]["file"]
+                if row_hash(made[table]) != said[table]["row_hash"]:
+                    wrong.append(f"{file.relative_to(root)}: its rows are not the envelope's")
+                elif not file.is_file() or sha256(file) != said[table]["sha256"]:
+                    wrong.append(f"{file.relative_to(root)}: the file is not the one listed")
+    return {"checked": checked, "wrong": wrong}
+
+
+class Tables:
+    """Read-only questions over every paper's table files at once."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self._open: tuple[Any, Any, dict[str, int]] | None = None
+
+    def _db(self) -> tuple[Any, dict[str, int]]:
+        """A connection with one view for each table, over the files `current` names, able to read
+        under `derived/` and nothing else. Opened again when a build has moved the pointer."""
+        pointer = self.root / "derived" / "corpus" / CURRENT / "current.json"
+        if not pointer.is_file():
+            raise NotServed("no tables are built under this root yet: run `pipeline tables --root <root>`")
+        at = json.loads(pointer.read_text())
+        if self._open is None or self._open[0] != at:
+            db = _duckdb().connect()
+            out = pointer.parent / at["version"] / at["input_hash"] / CURRENT_FILE
+            files: dict[str, list[str]] = {}
+            lists: dict[Path, dict[str, list[dict[str, Any]]]] = {}
+            for file, digest in db.execute(f"select file, sha256 from read_parquet('{out}')").fetchall():
+                path = self.root / file
+                if path.parent not in lists:
+                    lists[path.parent] = listed(path.parent)
+                for line in lists[path.parent].get(path.name, []):
+                    # only a file listed with the hash of the envelope that is current is read (rule P16)
+                    if line["table"] and line["envelope_sha256"] == digest and (path.parent / line["file"]).is_file():
+                        files.setdefault(line["table"], []).append(str(path.parent / line["file"]))
+            for table, paths in sorted(files.items()):
+                quoted = ", ".join(f"'{p}'" for p in sorted(paths))
+                db.execute(f'create view "{table}" as select * from read_parquet([{quoted}])')
+            db.execute(f"set allowed_directories=['{self.root / 'derived'}']")
+            db.execute("set enable_external_access=false")
+            db.execute("set lock_configuration=true")
+            self._open = (at, db, {table: len(paths) for table, paths in sorted(files.items())})
+        return self._open[1], self._open[2]
+
+    def overview(self) -> dict[str, Any]:
+        db, files = self._db()
+        return {
+            "tables": [
+                {
+                    "table": name,
+                    "files": files[name],
+                    "rows": db.execute(f'select count(*) from "{name}"').fetchone()[0],
+                    "papers": db.execute(f'select count(distinct work_id) from "{name}"').fetchone()[0],
+                    "columns": list(columns(name)),
+                }
+                for name in files
+            ]
+        }
+
+    def query(self, sql: str, limit: int = PAGE) -> dict[str, Any]:
+        """One SELECT over the tables. Anything else is refused, and so is any file but the tables'."""
+        db, files = self._db()
+        duckdb = _duckdb()
+        names = ", ".join(files)
+        try:
+            statements = duckdb.extract_statements(sql)
+            if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+                raise NotServed(f"give one SELECT statement; the tables are {names}")
+            limit = min(max(1, limit), MAX_ROWS)
+            found = db.execute(f"select * from ({sql.strip().rstrip(';')}) limit {limit + 1}")
+            names_of = [c[0] for c in found.description]
+            rows = found.fetchall()
+        except duckdb.Error as error:
+            raise NotServed(f"{str(error).splitlines()[0]} The tables are {names}.") from error
+        return {
+            "columns": names_of,
+            "rows": [dict(zip(names_of, row, strict=True)) for row in rows[:limit]],
+            "more": len(rows) > limit,
+        }
+
+    def rows(self, table: str, work_id: str = "", text: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
+        """Rows of one table across papers: `work_id` keeps one paper, `text` rows where some field holds it."""
+        db, files = self._db()
+        if table not in files:
+            raise NotServed(f"no table named {table!r}; the tables are {', '.join(files)}")
+        names = columns(table)
+        where, given = ["true"], []
+        if work_id:
+            where.append("lower(work_id) = lower(?)")
+            given.append(work_id)
+        if text.strip():
+            where.append(f"contains(lower(concat_ws(' ', {', '.join(f'"{c}"' for c in names)})), ?)")
+            given.append(text.strip().lower())
+        clause = " and ".join(where)
+        limit, offset = min(max(1, limit), MAX_PAGE), max(0, offset)
+        total = db.execute(f'select count(*) from "{table}" where {clause}', given).fetchone()[0]
+        order = ", ".join(f'"{c}"' for c in names)
+        found = db.execute(
+            f'select * from "{table}" where {clause} order by {order} limit {limit} offset {offset}', given
+        ).fetchall()
+        return {
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "rows": [dict(zip(names, row, strict=True)) for row in found],
+        }

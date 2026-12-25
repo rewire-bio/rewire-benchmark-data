@@ -331,6 +331,11 @@ def main(argv: list[str] | None = None) -> int:
         "--keys", action="store_true", help="print '<sha256> <archive path>' of each file (with --index)"
     )
     run.add_argument("--summary", type=Path, help="also write the report table as Markdown here")
+    tabled = sub.add_parser("tables", help="write each stored output's Parquet tables beside its envelope")
+    tabled.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    tabled.add_argument("--again", action="store_true", help="build every table anew, not only the missing ones")
+    tabled.add_argument("--check", action="store_true", help="make the rows again and compare; writes nothing")
+    tabled.add_argument("--sample", type=int, default=0, help="with --check, only this many outputs a folder")
     served = sub.add_parser("serve", help="serve every stored stage output over the Model Context Protocol")
     served.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     served.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
@@ -338,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         "--host", default="127.0.0.1", help="on a host other machines reach, the text of archived files is left out"
     )
     served.add_argument("--port", type=int, default=8765)
+    served.add_argument("--index", type=Path, help="the bucket's index/ folder, for the operations over the archive")
     exported = sub.add_parser("export", help="write the extracted data of a root as one SQLite file to publish")
     exported.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     exported.add_argument("--out", type=Path, required=True)
@@ -346,8 +352,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "export":
         print(json.dumps(export_mod.export(args.root, args.out, runner.commit(), args.index, runner.now()), indent=1))
         return 0
+    if args.command == "tables":
+        from kb.pipeline import tables as tables_mod
+
+        if args.check:
+            seen = tables_mod.check(args.root, args.sample)
+            print(json.dumps(seen, indent=1))
+            return 1 if seen["wrong"] else 0
+        print(json.dumps(tables_mod.build(args.root, args.again), indent=1))
+        return 0
     if args.command == "serve":
-        return serve_mod.serve(args.root, args.transport, args.host, args.port)
+        return serve_mod.serve(args.root, args.transport, args.host, args.port, args.index)
 
     # Papers run in threads, and the PDF renderer cannot be used from two at once: the table reader's
     # lock becomes the one the other renderers take (set here, so the structure stage's files and

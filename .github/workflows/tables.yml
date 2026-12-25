@@ -1,0 +1,168 @@
+name: Table files
+
+# Builds the table files beside each stored stage output (docs/spec/archive-and-data.md, section
+# 8.1.2, rules P16 to P18): for every envelope under derived/ of the stages that hold extracted
+# data, small Parquet files with its rows, listed in _tables.jsonl, and the whole-corpus pass
+# `current` that says which version of each work and stage to read.
+#
+# It pulls the stored outputs of those stages from the bucket, builds what is missing, makes the
+# rows again and compares (the check of rule P18), and times a few questions asked of every
+# paper's files at once, on the runner's disk. With `store` it puts the table files, the lists and
+# `current` in the bucket and then times the same questions read straight from the bucket.
+#
+# The source store and the vectors are not pulled and have no tables here: nothing this job
+# reads or writes holds a paper's text. No model is called. Run by hand.
+
+on:
+  workflow_dispatch:
+    inputs:
+      store:
+        description: "Put the table files in the bucket, then time reading them from there"
+        required: true
+        type: boolean
+        default: false
+      again:
+        description: "Build every table anew, not only the missing ones"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: table-files
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  ROOT: ${{ github.workspace }}/.pipeline
+  # The folders of the stages whose payload has tables (kb/pipeline/export.py, ROWS).
+  FOLDERS: archive-checks mentions extract read cast links records compare rows
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Pull the stored outputs of the stages that hold extracted data
+        run: |
+          echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+          for folder in $FOLDERS; do
+            aws s3 sync "s3://$R2_BUCKET/derived/$folder/" "$ROOT/derived/$folder/" \
+              --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+          done
+          aws s3 sync "s3://$R2_BUCKET/derived/corpus/current/" "$ROOT/derived/corpus/current/" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+          find "$ROOT/derived" -name '*.json' | wc -l | xargs echo "stored outputs pulled:"
+          du -sh "$ROOT/derived" | cut -f1 | xargs echo "size on disk:"
+      - name: Build the table files
+        run: |
+          start=$(date +%s)
+          uv run --no-sync pipeline tables --root "$ROOT" ${{ inputs.again && '--again' || '' }} | tee "$RUNNER_TEMP/built.json"
+          echo "built in $(( $(date +%s) - start )) s"
+          find "$ROOT/derived" -name '*.parquet' | wc -l | xargs echo "table files:"
+          find "$ROOT/derived" -name '*.parquet' -print0 | du -ch --files0-from=- | tail -1 | cut -f1 | xargs echo "their size:"
+      - name: Make the rows again and compare (rule P18)
+        run: uv run --no-sync pipeline tables --root "$ROOT" --check | tail -20
+      - name: Time questions asked of every paper's files, on this disk
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import os, time
+          from kb.pipeline.tables import Tables
+
+          read = Tables(os.environ["ROOT"])
+          start = time.time()
+          seen = read.overview()
+          print(f"open and count every table: {time.time() - start:.2f} s")
+          for table in seen["tables"]:
+              print(f"  {table['table']}: {table['rows']} rows in {table['files']} files, {table['papers']} papers")
+          questions = {
+              "a name across papers": "select count(distinct work_id) papers, count(*) n from mention where lower(text) like '%clinvar%'",
+              "the datasets most papers report on": "select dataset_printed, count(distinct work_id) papers from value where dataset_printed <> '' group by 1 order by 2 desc limit 5",
+              "values joined to their links": "select count(*) n from value v join link l using (work_id, pred_id) where lower(v.metric_printed) like '%auroc%'",
+              "records by name": "select count(distinct work_id) papers, count(*) n from record where lower(name) like '%bert%'",
+          }
+          for label, sql in questions.items():
+              if not all(t in {x["table"] for x in seen["tables"]} for t in ("mention", "value", "link", "record")):
+                  break
+              start = time.time()
+              rows = read.query(sql)["rows"]
+              print(f"{label}: {(time.time() - start) * 1000:.0f} ms -> {rows[:5]}")
+          EOF
+      - name: Put the table files, their lists and `current` in the bucket
+        if: inputs.store
+        run: |
+          for folder in $FOLDERS; do
+            [ -d "$ROOT/derived/$folder" ] || continue
+            aws s3 sync "$ROOT/derived/$folder/" "s3://$R2_BUCKET/derived/$folder/" --exclude '*' \
+              --include '*.parquet' --include '*/_tables.jsonl' --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          aws s3 sync "$ROOT/derived/corpus/current/" "s3://$R2_BUCKET/derived/corpus/current/" \
+            --exclude 'current.json' --endpoint-url "$ENDPOINT" --only-show-errors
+          # the pointer last: a reader follows it only to an output that is whole
+          aws s3 cp "$ROOT/derived/corpus/current/current.json" "s3://$R2_BUCKET/derived/corpus/current/current.json" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+      - name: Time the same questions read straight from the bucket
+        if: inputs.store
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import json, os, time
+          from pathlib import Path
+
+          import duckdb
+
+          root = Path(os.environ["ROOT"])
+          bucket = os.environ["R2_BUCKET"]
+          db = duckdb.connect()
+          db.execute("install httpfs; load httpfs")
+          db.execute(
+              "create secret (type r2, key_id ?, secret ?, account_id ?)",
+              [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["R2_ACCOUNT_ID"]],
+          )
+          at = json.loads((root / "derived/corpus/current/current.json").read_text())
+          current = f"r2://{bucket}/derived/corpus/current/{at['version']}/{at['input_hash']}/current.parquet"
+          start = time.time()
+          named = db.execute(f"select stage, file from read_parquet('{current}')").fetchall()
+          print(f"read `current` from the bucket: {time.time() - start:.2f} s, {len(named)} outputs")
+          files = {}
+          for stage, file in named:
+              folder = (root / file).parent
+              for line in (folder / "_tables.jsonl").read_text().splitlines() if (folder / "_tables.jsonl").is_file() else []:
+                  row = json.loads(line)
+                  if row["table"] and row["envelope"] == Path(file).name:
+                      files.setdefault(row["table"], []).append(f"r2://{bucket}/{Path(file).parent}/{row['file']}")
+          for table, paths in sorted(files.items()):
+              quoted = ", ".join(f"'{p}'" for p in sorted(paths))
+              db.execute(f'create view "{table}" as select * from read_parquet([{quoted}])')
+              print(f"  {table}: {len(paths)} files")
+          questions = {
+              "count every value": "select count(*) from value",
+              "a name across papers": "select count(distinct work_id), count(*) from mention where lower(text) like '%clinvar%'",
+              "values joined to their links": "select count(*) from value v join link l using (work_id, pred_id) where lower(v.metric_printed) like '%auroc%'",
+              "one paper's values": "select count(*) from value where work_id = (select min(work_id) from value)",
+          }
+          for label, sql in questions.items():
+              if not {"mention", "value", "link"} <= set(files):
+                  break
+              for attempt in ("first", "again"):
+                  start = time.time()
+                  found = db.execute(sql).fetchall()
+                  print(f"{label}, {attempt}: {time.time() - start:.2f} s -> {found[:3]}")
+          EOF

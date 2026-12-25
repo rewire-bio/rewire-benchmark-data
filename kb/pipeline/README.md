@@ -97,6 +97,21 @@ claude mcp add rewire-pipeline -- uv run --project <this repository> pipeline se
 | `source_tables`, `source_table`, `source_cells`, `source_cell`, `source_find` | what the paper's files print, from the same store the pipeline's agents read: tables, one table as a grid, cells by text, a cell with its headings, and passages, each with its address into the archived file |
 | `search` | a name across every paper: the systems, datasets, benchmarks, metrics and labels in the mentions, extract, cast, link and records outputs, with the papers that print each |
 
+| `archive_overview`, `archive_works`, `archive_work`, `archive_files` | what the archive holds, from the bucket index (`--index <folder>`): works by id, title, kind, year, file role or code links; one work with its files, code links, merged ids and withdrawn files; files by work, role, type or sha256 |
+
+Every tool is an operation of one read API (`api.py`; specification, rule P19), and the same operations
+answer over HTTP when the server listens on a port:
+
+```sh
+uv run pipeline serve --root .pipeline --index index/ --transport streamable-http
+curl 'http://127.0.0.1:8765/api'                                    # the operations and their parameters
+curl 'http://127.0.0.1:8765/api/archive_works?query=splicing&code=true'
+curl 'http://127.0.0.1:8765/api/values?work_id=doi:10.1126/sciadv.ady9432&text=AUROC'
+```
+
+A new operation is one function in `api.operations`: it becomes an MCP tool and an HTTP path with no
+other change. `index/` is the bucket's index folder, pulled first (`aws s3 sync s3://$R2_BUCKET/index/ index/`).
+
 The stages come from `stages/__init__.py`, so a new stage is served by `overview`, `paper` and
 `output` when it is added; give it an entry in `serve.NAMES` if its output prints names `search`
 should find. The server reads the newest output of each stage that ended ok, sees outputs a run
@@ -111,6 +126,29 @@ The
 root is a local folder: on the machine that ran the pipeline it is the run's root, and anywhere else
 it is `derived/` pulled from the bucket first (`aws s3 sync s3://$R2_BUCKET/derived/ <root>/derived/`,
 as the `Pipeline run` workflow does).
+
+### A small table file per paper, asked across papers
+
+`pipeline tables` writes, beside each stored output, small Parquet files with its rows: one file per
+table of `export.TABLES`, named `<paper>.<table>.parquet`, each listed in the version folder's
+`_tables.jsonl` with the sha256 of the output it was made from (`tables.py`; specification section
+8.1.2). The stored outputs stay the source of truth: a table file is built from the output beside it
+and is read only while that output's hash is the one listed. The run then writes the whole-corpus
+pass `current` (`derived/corpus/current/`), which names the one output to read for each work and
+stage, so a question over papers never reads two versions of one paper.
+
+```sh
+uv run pipeline tables --root .pipeline            # build what is missing
+uv run pipeline tables --root .pipeline --again    # build every table anew
+uv run pipeline tables --root .pipeline --check    # make the rows again and compare
+```
+
+`pipeline serve` asks DuckDB over those files: `tables_overview` lists the tables with their columns
+and counts, `table_rows` pages one table for a paper or a text, and on the machine that holds the
+root `query` takes one SELECT over the tables. They hold what the export holds and none of a paper's
+text. On GitHub the `Table files` workflow (`.github/workflows/tables.yml`, by hand) builds them from
+the bucket's stored outputs, checks them and times questions over them, and with `store` puts them
+in the bucket and times the same questions read from there.
 
 ### One file to publish
 

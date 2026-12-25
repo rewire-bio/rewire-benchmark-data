@@ -50,7 +50,9 @@ def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path
     seen = export.export(root, path, HEAD)
     assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
     assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
-    assert tables(path) == sorted(["made_by", "meta", "name", "same_name", *export.TABLES, *export.CORPUS])
+    assert tables(path) == sorted(
+        ["made_by", "meta", "name", "same_name", *export.TABLES, *export.CORPUS, *export.ARCHIVE]
+    )
 
 
 def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root, tmp_path):  # noqa: F811
@@ -350,3 +352,40 @@ def test_the_names_said_to_be_one_thing_are_exported_for_the_rows_that_print_the
     ]
     assert seen["rows"]["same_name"] == 2
     assert all(len(r["why"]) <= export.QUOTE for r in rows(path, "select why from same_name"))
+
+
+def test_the_archives_index_is_exported_for_every_work_it_lists(root, tmp_path):  # noqa: F811
+    """Rule P14: the metadata of every archived work and file, read or not; never a file."""
+    index = tmp_path / "index"
+    index.mkdir()
+    unread = "doi:10.1/unread"
+    (index / "works.jsonl").write_text(
+        json.dumps({"work_id": unread, "kind": "dataset", "title": LONG, "year": 2024, "roles": ["data"],
+                    "metadata": "archive/u/v1/ro-crate-metadata.json", "also_known_as": ["pmc:PMC9"]})
+        + "\n\n"
+        + json.dumps({"work_id": PAPER, "kind": "article", "title": "A paper", "year": 2025, "licences": ["CC-BY-4.0"],
+                      "code_repositories": [{"url": "https://github.com/a/b"}]})
+        + "\n"
+    )  # fmt: skip
+    (index / "files.jsonl").write_text(
+        json.dumps({"work_id": unread, "sha256": "b" * 64, "name": "data.csv", "path": "archive/u/v1/data.csv",
+                    "role": "data", "media_type": "text/csv", "bytes": 5, "origin": "zenodo", "second_copy": True})
+        + "\n"
+    )  # fmt: skip
+    out = tmp_path / "extracted.sqlite"
+    seen = export.export(root, out, HEAD, index)
+    assert seen["rows"]["archive_work"] == 2 and seen["rows"]["archive_file"] == 1
+    db = sqlite3.connect(out)
+    works = db.execute("select * from archive_work order by work_id").fetchall()
+    assert [w[0] for w in works] == [unread, PAPER] or [w[0] for w in works] == [PAPER, unread]
+    by_id = {w[0]: w for w in works}
+    assert by_id[PAPER][1:] == ("article", "A paper", 2025, None, '["CC-BY-4.0"]', None,
+                                '[{"url": "https://github.com/a/b"}]', None, HEAD)  # fmt: skip
+    assert len(by_id[unread][2]) == export.QUOTE and by_id[unread][8] == '["pmc:PMC9"]'
+    assert db.execute("select * from archive_file").fetchall() == [
+        (unread, "b" * 64, "data.csv", "archive/u/v1/data.csv", "data", "text/csv", 5, "zenodo", None, HEAD)
+    ]
+    # with no index, or one without a files list, the tables are there and empty
+    assert export.export(root, out, HEAD)["rows"].get("archive_work") is None
+    (index / "files.jsonl").unlink()
+    assert export.export(root, out, HEAD, index)["rows"].get("archive_file") is None
