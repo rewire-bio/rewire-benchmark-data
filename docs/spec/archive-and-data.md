@@ -571,6 +571,46 @@ one name's spellings, long forms, papers, records and the names and records spel
 | P13 | `pipeline serve` MUST NOT change anything under the root, and MUST read only the folders of the pipeline's stages under `derived/`: run reports, traces and any answer key a root holds are not served. The one thing it reads outside the root is the names the repository's public records hold (`data/entities`, `data/vocab/metric.ttl`), to say which counted names a record holds. On a host other machines can reach it MUST NOT serve the source store, which holds the text of archived files (rule L3); the rest of the stage outputs MAY be served to anyone, without their evals, which are scored against answer keys. | `kb/pipeline/tests/test_serve.py::test_rule_the_text_of_archived_files_is_served_on_this_machine_only`, `kb/pipeline/tests/test_serve.py::test_rule_only_stage_folders_are_read`, `kb/pipeline/tests/test_serve.py::test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake` |
 | P14 | The extracted data is published as one SQLite file written by `pipeline export` (`kb/pipeline/export.py`), an asset of its own: the pinned release's database, its release id and the provenance lock MUST NOT change with it, and boards, use-case pages, comparisons and discrepancy checks MUST read only the pinned release. The file MUST be built from the named fields of each stage's output (`export.TABLES`), never by copying an envelope. It MUST NOT hold the source store, any text longer than 300 characters, an eval, a run report, a trace, a model answer, an answer key, or a work the bucket index does not list (a withdrawn work, or the data of an outside benchmark). A paper the root stores under an id that was merged away MUST be exported under the id that stays (rule A36), with the stored id in `paper.stored_as`; where the root holds outputs under both ids, each stage is taken from the staying id when it has an output there and from the merged id otherwise. Every row of a paper's table MUST carry its work id, stage, stage version and code head; the names counted over the exported papers (`corpus_name`, `corpus_holds`, `corpus_short`, the tables of `kb/pipeline/corpus_db.py`) MUST be counted over the exported works only and carry the code head, and each `mention` row carries the `key` that joins it to them; the names `pipeline curate` said denote one thing (`same_name`, from `derived/same-names/` of the root) MUST be only those an exported row of their schema prints; the archive's index is exported as it stands for every work it lists, read by the pipeline or not (`archive_work`, `archive_file`: the named fields of `index/works.jsonl` and `index/files.jsonl`, never a file); the file MUST say for each stage version it holds which commit, settings and contract made it (`made_by`), and a new export MUST replace the old one whole. A record is exported as it is stored, with its `status`. | `kb/pipeline/tests/test_export.py::test_rule_the_export_is_its_own_file_and_changes_nothing_else`, `kb/pipeline/tests/test_export.py::test_rule_only_named_fields_are_written_and_none_holds_the_papers_text`, `kb/pipeline/tests/test_export.py::test_rule_nothing_but_extracted_data_is_written`, `kb/pipeline/tests/test_export.py::test_rule_every_row_says_where_it_came_from_and_a_new_export_replaces_the_old`, `kb/pipeline/tests/test_export.py::test_rule_a_record_is_exported_as_stored_with_its_status`, `kb/pipeline/tests/test_export.py::test_the_names_counted_over_the_exported_papers_are_in_the_file`, `kb/pipeline/tests/test_export.py::test_a_paper_stored_under_a_merged_id_is_exported_under_the_id_that_stays`, `kb/pipeline/tests/test_export.py::test_the_names_said_to_be_one_thing_are_exported_for_the_rows_that_print_them`, `kb/pipeline/tests/test_export.py::test_the_archives_index_is_exported_for_every_work_it_lists`, `kb/pipeline/tests/test_export.py::test_the_receipt_says_what_made_each_stage_version`. The site's side (its pages are the same with and without the file) is checked in rewire-database when its endpoint reads the file |
 
+### 8.1.2 A paper's tables
+
+Each stage output has small table files beside its envelope, so that a question over many papers is one
+query over many files (DuckDB reads them in place; no database is loaded first).
+
+```text
+derived/<folder>/<version>/<derived file name>.json              the envelope
+derived/<folder>/<version>/<derived file name>.<table>.parquet   its payload as a table
+derived/<folder>/<version>/_tables.jsonl                         one line per table file: file, rows,
+                                                                 sha256, row hash, sha256 of its envelope
+derived/corpus/current/<version>/<input hash>/current.parquet   for each work and stage, the version to read
+```
+
+- The envelope stays the stored output of a stage. A table file is a copy of its payload in another shape,
+  written with it or built from it later, and a stage never reads one.
+- The tables and their columns are the list in `kb/pipeline/export.py` (`TABLES`): `value`, `link`, `fate`,
+  `record`, `mention`, `reading`, `member`, `data`, `comparison` and `row`, each written beside the
+  envelope of the stage whose payload it copies. Files are Parquet with zstd compression.
+- Every row carries `work_id`, `stage`, `version` and `head`, which name the envelope it came from.
+  `pred_id` joins `value`, `link` and `fate`. A value's `address` is the address of section 7, so a row
+  leads back to the place in the archived file.
+- The source store's passages and cells, and the vectors of passages, are tables too, beside the
+  outputs of the structure and embedding stages. Vectors stay in the `.npy` file of rule P15, with a
+  table that says which passage each row is.
+- `current` is a whole-corpus pass like any other (section 6.3): its inputs are every stage's
+  `_index.jsonl`, its output is one table, `current.parquet`, with a row for each work and stage
+  (`work_id`, `stage`, `version`, the envelope's file and sha256) naming the newest stored output, and
+  `derived/corpus/current/current.json` points at the copy to read, as for every pass. The table builder
+  writes it, after it has written the table files of a run. A query over papers reads the versions it
+  names, never every version a folder holds.
+- Tables over all works (counts of names, groups of names, topics, and one file per table for a reader
+  that cannot open hundreds of small files) are whole-corpus outputs under `derived/corpus/`
+  (section 6.3), in the same format. The site's one published file (P14) is built from these tables.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| P16 | A table file MUST be built only from the envelope beside it, by one builder, and MUST be listed in `_tables.jsonl` with the sha256 of that envelope. A file that is not listed, or whose envelope has another hash, MUST NOT be read. Deleting every table file and building again MUST give the same rows. | `kb/pipeline/tests/test_tables.py::test_rule_a_table_is_built_from_the_envelope_beside_it_and_read_only_when_listed_with_its_hash` |
+| P17 | A table of extracted data MUST meet rule P14's limits: named columns only, no text longer than a short quote, no `eval`. The text of the corpus and the vectors of passages MUST be written only beside the outputs of the structure and embedding stages, which are private (L3, C6); publishing takes the tables of the other stages by name and nothing from those two. | `kb/pipeline/tests/test_tables.py::test_rule_the_tables_hold_what_the_export_holds_and_nothing_of_the_text`. Gap G19: the tables of the structure and embedding stages are not built |
+| P18 | Building a table twice from the same envelope MUST give the same rows: rows are sorted, and `_tables.jsonl` records a hash of them. A check MUST rebuild a sample of works and compare those hashes, and MUST compare the answers of the API's queries over the files with the same queries over the envelopes. | `kb/pipeline/tests/test_tables.py::test_rule_a_check_makes_the_rows_again_and_compares`. Gap G19: the check does not compare the API's answers yet |
+
 ### 8.2 What each stage must do
 
 | Stage | Reads | Writes | Must | Must not |
@@ -634,7 +674,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `index/` | 2 | `archive-build.yml` | In force |
 | `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link reads it behind a setting, the metric step and the agents not yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
-| `derived/corpus/<pass>/` | 2 and 3 | The whole-corpus passes | Section 6.3. Not written yet (G18) |
+| `derived/corpus/<pass>/` | 2 and 3 | The whole-corpus passes, and the table builder for `current/` and the one-file-per-table copies | Sections 6.3 and 8.1.2. `current/` is written by `pipeline tables`; the rest not yet (G18, G19) |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
 | `backups/git/<owner>/<repository>/<run id>/` | None | `repo-backup.yml` | Every ref of a repository as one git bundle, never overwritten |
 | `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
@@ -678,6 +718,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G16 | A value read from a figure image has no address finer than the figure, and some extraction records from text or figures carry none at all; these are named by extraction record only. The `rows` stage counts them (`uncelled_without_an_address`). | Every extraction record carrying an `Address` |
 | G17 | The source store is kept in the bucket for 48 of 719 papers (25 December); the rest were built and thrown away, so stored mentions point into documents that are stored nowhere. No workflow runs the passes when a work is added. | The structure stage's output kept for every work, and one workflow after the archive build that runs each per-work pass with no stored output and then the whole-corpus passes |
 | G18 | No pass writes a whole-corpus output in the layout of section 6.3 (the tables over all mentions are built on the machine that serves them). The embed stage writes its vectors beside its envelope (P15) but no workflow runs it yet. | The first whole-corpus pass and the embeddings stage, each with tests for C4 to C6 and P15 |
+| G19 | `pipeline tables` (`kb/pipeline/tables.py`) writes the table files of the extracted data beside the envelopes and the pass `current`, and the API asks DuckDB over them. Not built: the tables of passages, cells and vector rows beside the structure and embedding stages; a check that compares the API's answers over the files with the same over the envelopes; the one-file-per-table copies. The extracted data is still published as the one SQLite file of rule P14, written from the envelopes. | Those tables, that check, and the published file built from the tables |
 
 ## 12. Standards
 
