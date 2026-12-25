@@ -65,9 +65,10 @@ jobs:
           echo "Stage indexes (commit $GITHUB_SHA, store: ${{ inputs.store }}):" >> "$GITHUB_STEP_SUMMARY"
           for stage in $STAGES; do
             folder=$(uv run python -c 'import sys; from kb.pipeline.stages import default, resolve; s = default(); print(s[resolve(sys.argv[1], s)].folder)' "$stage")
-            # Envelopes and the indexes as they are now; table files and other sidecars are not needed.
+            # Everything but the table files and vectors: the outputs, the indexes as they are now, and
+            # any gzipped file, which is what tells `pipeline reindex` to leave a version folder alone.
             aws s3 sync "s3://$R2_BUCKET/derived/$folder/" "$ROOT/derived/$folder/" \
-              --exclude "*" --include "*.json" --include "*.jsonl" --include "*.gz" --exclude "*/_tables.jsonl" \
+              --exclude "*.parquet" --exclude "*.npy" --exclude "*/_tables.jsonl" \
               --endpoint-url "$ENDPOINT" --only-show-errors
             before=$(cat "$ROOT/derived/$folder"/*/_index.jsonl 2>/dev/null | wc -l)
             said=$(uv run pipeline reindex "$stage" --root "$ROOT")
