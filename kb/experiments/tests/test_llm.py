@@ -514,3 +514,13 @@ def test_a_cell_under_a_heading_for_two_measures_is_two_values():
     # and a value that is not a table cell are all left as they are.
     assert [(p["pred_id"], p["value"]) for p in out[2:]] == [
         ("g2", "12/40"), ("g3", "0.5/0.7"), ("g4", "n.a. / 3"), ("g5", "1 / 2 / 3"), ("t1", "1 / 2"), ("g6", "0.91")]  # fmt: skip
+
+
+def test_a_slash_inside_a_bracket_splits_only_what_the_bracket_holds():
+    from arms import grid_cells
+
+    assert grid_cells.names_of("Net speedup (raw / steady)") == ["Net speedup (raw)", "Net speedup (steady)"]
+    assert grid_cells.names_of("MNLI-(m/mm) 392k") == ["MNLI-(m) 392k", "MNLI-(mm) 392k"]
+    assert grid_cells.names_of("VS Baseline (win/tie / lose)") == ["VS Baseline (win)", "VS Baseline (tie)", "VS Baseline (lose)"]
+    assert grid_cells.names_of("AUC (0/1) / FH (%)") == ["AUC (0/1)", "FH (%)"]
+    assert grid_cells.names_of("AUROC") == ["AUROC"] and grid_cells.names_of("(a/b) and (c/d)") == ["(a/b) and (c/d)"]

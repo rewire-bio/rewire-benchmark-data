@@ -72,6 +72,24 @@ NAMES_SYSTEM = re.compile(r"^(caller|method|model|tool|algorithm|approach|predic
 
 
 SLASHED = re.compile(r"\s*/\s*")
+BRACKETED = re.compile(r"^(.*[(\[])([^()\[\]]*/[^()\[\]]*)([)\]].*)$")
+
+
+def names_of(heading: str) -> list[str]:
+    """The names a heading gives, when it names several measures with a slash. A slash inside a
+    bracket splits only what the bracket holds, and each part keeps the words around it:
+    "Net speedup (raw / steady)" is "Net speedup (raw)" and "Net speedup (steady)"."""
+    depth, cuts = 0, []
+    for at, ch in enumerate(heading):
+        depth += (ch in "([") - (ch in ")]")
+        if ch == "/" and depth == 0:
+            cuts.append(at)
+    if cuts:
+        return [heading[a + 1 : b].strip() for a, b in zip([-1, *cuts], [*cuts, len(heading)])]
+    inside = BRACKETED.match(heading)
+    if inside and "/" not in inside[1] + inside[3]:
+        return [f"{inside[1]}{part}{inside[3]}" for part in SLASHED.split(inside[2].strip())]
+    return [heading]
 
 
 def joint(preds: list[dict]) -> list[dict]:
@@ -82,7 +100,7 @@ def joint(preds: list[dict]) -> list[dict]:
     and a date stay whole."""
     out = []
     for p in preds:
-        names = SLASHED.split(str((p.get("column_labels") or [""])[-1]).strip())
+        names = names_of(str((p.get("column_labels") or [""])[-1]).strip())
         numbers = SLASHED.split(str(p.get("value") or "").strip())
         told = len(names) > 1 and len(names) == len(numbers)
         if p.get("kind") != "table" or not told or not all(NUMBER.match(n) for n in numbers) or not all(
