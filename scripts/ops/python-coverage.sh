@@ -25,7 +25,8 @@ echo '{"release_id":"unreleased","schema_version":"1.0","released_at":"2026-01-0
 rm -f kb/build/coverage-serving.sqlite
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/pipeline/tests
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/gold/tests kb/experiments/tests kb/works/tests \
-  kb/extractor/tests kb/linking/tests kb/compare/tests kb/intake/tests kb/format/tests
+  kb/extractor/tests kb/linking/tests kb/compare/tests kb/intake/tests kb/format/tests \
+  kb/outside/tests
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/archive/tests
 "${run[@]}" -m unittest discover -s kb/tests
 "${run[@]}" -m unittest discover -s scripts/tests
