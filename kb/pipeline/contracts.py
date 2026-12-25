@@ -105,6 +105,7 @@ class Mentions(Closed):
     work_id: str
     tagger: str = ""  # "<library>:<model>", or "" when only record names and abbreviations were sought
     names: str = ""  # 12 hex of the record names the paper was searched for
+    untagged: int = 0  # pieces of prose past the limit the tagger is given (mentions.TAG_PIECES)
     mentions: list[Mention] = []
 
 
