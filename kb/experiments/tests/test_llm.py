@@ -236,7 +236,8 @@ def test_tables_of_one_shape_are_asked_once_when_the_first_answers_agree(tmp_pat
         def stream(self, **kwargs):
             shown = json.dumps(kwargs["messages"])
             metric = next((m for name, m in self.metrics.items() if f"!{name}" in shown), "AUROC")
-            self.answer = {"columns": [{"column": "B", "role": "result", "metric": metric, "unit": ""}] if metric else []}
+            metric, unit = metric if isinstance(metric, tuple) else (metric, "")
+            self.answer = {"columns": [{"column": "B", "role": "result", "metric": metric, "unit": unit}] if metric else []}
             return super().stream(**kwargs)
 
     def run(folder, sheets, config, metrics=None):
@@ -262,6 +263,9 @@ def test_tables_of_one_shape_are_asked_once_when_the_first_answers_agree(tmp_pat
     assert run(tmp_path / "other", [*five, sheet("Q9", "5", head="Layers")], often)[1] == 3
     bare = [[c for c in cells if c["role"] != "header"] for cells in five]
     assert run(tmp_path / "bare", bare, often)[1] == 5
+    # A unit one answer leaves out, or a measure written in another case, is the same answer: the first stands.
+    preds, calls = run(tmp_path / "unit", five, often, {"P1": ("AUROC", "%"), "P2": ("auroc ", "")})
+    assert calls == 2 and [preds[0], *preds[2:]] == [wanted[0], *wanted[2:]] and column_roles.used([{"column": "A", "role": "setting", "metric": "x"}]) == []
     # Answers that name no column stand for nothing.
     assert run(tmp_path / "empty", five, often, {f"P{n}": "" for n in range(1, 6)}) == ([], 5)
 
