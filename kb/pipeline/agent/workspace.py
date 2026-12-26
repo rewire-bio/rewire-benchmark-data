@@ -41,6 +41,7 @@ DATA_SUFFIX = (".csv", ".tsv", ".xlsx", ".xlsm")
 TEXT_SUFFIX = (".md", ".txt", ".py", ".r", ".ipynb", ".json", ".yaml", ".yml", ".toml", ".cfg", ".sh", ".rst", ".tex")
 MAX_TEXT_BYTES = 300_000
 MAX_INDEXED = 60  # repository files read when the workspace is built
+SIDE_BY_SIDE = 8  # files of one repository fetched at a time
 MAX_GRID_ROWS = 60
 # A paper's own words outrank its PDF pages (which repeat them) and its code, when no kind is asked for.
 KIND_WEIGHT = {"section": 1.0, "table": 1.0, "caption": 1.0, "data": 0.9, "page": 0.8, "code": 0.6}
@@ -156,6 +157,7 @@ class Repo:
     def __init__(self, owner: str, name: str, commit: str, tree: list[tuple[str, int]], get: Get):
         self.owner, self.name, self.commit, self.tree, self.get = owner, name, commit, tree, get
         self._text: dict[str, str | None] = {}
+        self._raw: dict[str, bytes | None] = {}
 
     @classmethod
     def open(cls, url: str, get: Get) -> Repo | None:
@@ -179,7 +181,21 @@ class Repo:
     def slug(self) -> str:
         return f"{self.owner}/{self.name}"
 
+    def fetch(self, paths: list[str]) -> None:
+        """Read these files side by side and keep them for `raw`. One at a time, a repository of 900
+        small files took four minutes of a five-minute stage, nearly all of it waiting on the network."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        wanted = [p for p in dict.fromkeys(paths) if p not in self._raw]
+        with ThreadPoolExecutor(max_workers=SIDE_BY_SIDE) as pool:
+            self._raw.update(zip(wanted, pool.map(self._get, wanted), strict=True))
+
     def raw(self, path: str) -> bytes | None:
+        if path not in self._raw:
+            self._raw[path] = self._get(path)
+        return self._raw[path]
+
+    def _get(self, path: str) -> bytes | None:
         import urllib.parse
 
         size = dict(self.tree).get(path)
@@ -190,11 +206,14 @@ class Repo:
         except Exception:  # one unreadable file does not stop the others
             return None
 
+    def reads(self, path: str) -> bool:
+        """A text file small enough to read."""
+        return path.lower().endswith(TEXT_SUFFIX) and dict(self.tree).get(path, MAX_TEXT_BYTES + 1) <= MAX_TEXT_BYTES
+
     def read(self, path: str) -> str | None:
         """The text of a text file, or None (missing, binary or too large)."""
         if path not in self._text:
-            ok = path.lower().endswith(TEXT_SUFFIX) and dict(self.tree).get(path, MAX_TEXT_BYTES + 1) <= MAX_TEXT_BYTES
-            data = self.raw(path) if ok else None
+            data = self.raw(path) if self.reads(path) else None
             self._text[path] = data.decode("utf-8", "replace") if data is not None else None
         return self._text[path]
 
@@ -283,7 +302,9 @@ class Workspace:
         return space
 
     def _add_repo(self, repo: Repo) -> None:
-        for path in repo.ranked()[:MAX_INDEXED]:
+        paths = repo.ranked()[:MAX_INDEXED]
+        repo.fetch([p for p in paths if p.lower().endswith(DATA_SUFFIX) or repo.reads(p)])
+        for path in paths:
             if path.lower().endswith(DATA_SUFFIX):
                 data = repo.raw(path)
                 for key, rows in data_grids(path, data or b"").items():

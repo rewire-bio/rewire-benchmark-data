@@ -221,3 +221,29 @@ def test_a_repository_the_works_metadata_records_is_read_though_the_text_does_no
     assert asked[0] == "https://api.github.com/repos/lab/paper-code/commits/HEAD"
     unread = ws.Workspace.build([("supplement", "notes.txt", b"hi")], None, recorded)
     assert unread.repos == [] and unread.links["github"] == ["https://github.com/lab/paper-code"]
+
+
+def test_a_repositorys_files_are_fetched_side_by_side_and_once() -> None:
+    import threading
+    import time
+
+    files = {f"results/run{n}.csv": f"method,ef\nours,{n}\n".encode() for n in range(12)} | REPO_FILES
+    get, asked = fake_github(files)
+    lock, now, most = threading.Lock(), [0], [0]
+
+    def slow(url: str) -> bytes | None:
+        if "raw.githubusercontent" not in url:
+            return get(url)
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.02)
+        with lock:
+            now[0] -= 1
+        return get(url)
+
+    space = ws.Workspace.build([("article-xml", "paper.xml", JATS)], get=slow)
+    raw = [u for u in asked if "raw.githubusercontent" in u]
+    assert 1 < most[0] <= ws.SIDE_BY_SIDE and len(raw) == len(set(raw)) == 15  # every file but weights.bin, once
+    assert space.repos[0].raw("results/run3.csv") == b"method,ef\nours,3\n" and len(asked) == 17
+    assert space.doc("data:acme/dockbench/results/run3.csv").rows == [["method", "ef"], ["ours", "3"]]
