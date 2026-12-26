@@ -528,3 +528,29 @@ def test_a_slash_inside_a_bracket_splits_only_what_the_bracket_holds():
     assert grid_cells.names_of("VS Baseline (win/tie / lose)") == ["VS Baseline (win)", "VS Baseline (tie)", "VS Baseline (lose)"]
     assert grid_cells.names_of("AUC (0/1) / FH (%)") == ["AUC (0/1)", "FH (%)"]
     assert grid_cells.names_of("AUROC") == ["AUROC"] and grid_cells.names_of("(a/b) and (c/d)") == ["(a/b) and (c/d)"]
+
+
+def test_a_block_of_a_sheet_is_asked_about_by_itself(tmp_path):
+    from arms import column_roles
+
+    cells = [grid_cell("header", "Model", 1, "A", kind="spreadsheet"), grid_cell("header", "F1", 1, "B", kind="spreadsheet"),
+             grid_cell("stub", "DNABERT", 2, "A", kind="spreadsheet"), grid_cell("data", "0.8", 2, "B", kind="spreadsheet"),
+             {**grid_cell("header", "Model", 4, "A", kind="spreadsheet"), "block": 2},
+             {**grid_cell("header", "Errors", 4, "B", kind="spreadsheet"), "block": 2},
+             {**grid_cell("stub", "DNABERT", 5, "A", kind="spreadsheet"), "block": 2},
+             {**grid_cell("data", "17", 5, "B", kind="spreadsheet"), "block": 2}]  # fmt: skip
+
+    class ByBlock(FakeClient):
+        def stream(self, **kwargs):
+            shown = json.dumps(kwargs["messages"])
+            role, metric = ("count", "") if "(block 2)" in shown else ("result", "F1")
+            assert ("Errors" in shown) == ("(block 2)" in shown) and ("F1" in shown) != ("(block 2)" in shown)
+            self.answer = {"columns": [{"column": "B", "role": role, "metric": metric, "unit": ""}]}
+            return super().stream(**kwargs)
+
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
+    client = ByBlock({})
+    preds = column_roles.extract(tmp_path, tmp_path, {}, session=llm.Session(tmp_path / "cache", 5.0, client), repeat=0)
+    # Each block is shown with its own header and answered for itself: the count column of the second is no result.
+    assert len(client.requests) == 2 and [(p["value"], p["metric"]) for p in preds] == [("0.8", "F1")]
