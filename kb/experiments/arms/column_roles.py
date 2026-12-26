@@ -7,9 +7,11 @@ One call per table shows the header rows and the first data rows. Cells in colum
 
 A paper can print one table many times over, cut into a file for each thing measured (856 files of
 one supplement, a table per protein). Tables with the same header rows over the same columns are
-one shape. Once a shape repeats `same_shape` times, its first `agreeing` tables are asked, and if
-they are answered alike (the same result columns with the same measures) the first answer stands for the rest. Where they are not (sheets with one header
-row whose measure is said by each sheet's name), every table of the shape is asked.
+one shape. Once a shape repeats `same_shape` times, its tables are asked until `agreeing` of them in
+a row are answered alike (the same result columns with the same measures); that answer stands for
+the rest. About one answer in fifteen differs on a count column, so the run may start at any table,
+not only the first. Where no such run comes (sheets with one header row whose measure is said by
+each sheet's name), every table of the shape is asked.
 """
 from __future__ import annotations
 
@@ -129,9 +131,9 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         roles.update({(key, col["column"]): col for col in given})
         if shapes[key] in often:
             said[shapes[key]].append(given)
-            first = said[shapes[key]][: cfg["agreeing"]]
-            if given and len(first) == cfg["agreeing"] and all(used(a) == used(first[0]) for a in first):
-                stands[shapes[key]] = first[0]
+            last = said[shapes[key]][-cfg["agreeing"] :]
+            if given and len(last) == cfg["agreeing"] and all(used(a) == used(last[0]) for a in last):
+                stands[shapes[key]] = last[0]
     preds = []
     for p in grid_cells.extract(folder, prepass_dir, config):
         col = re.fullmatch(r"([A-Z]+)\d+|r\d+c(\d+)", p["address"])

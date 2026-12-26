@@ -257,8 +257,12 @@ def test_tables_of_one_shape_are_asked_once_when_the_first_answers_agree(tmp_pat
     # Under the count each table is asked, as before.
     assert run(tmp_path / "few", five, {}) == (wanted, 5)
     # Sheets with one header whose measure differs by sheet are each asked and keep their own measure.
-    preds, calls = run(tmp_path / "differ", five, often, {"P2": "L2 norm"})
-    assert calls == 5 and preds[1] == ("P2", "0.2", "L2 norm") and preds[4] == ("P5", "0.5", "AUROC")
+    own = {f"P{n}": f"measure {n}" for n in range(1, 6)}
+    preds, calls = run(tmp_path / "differ", five, often, own)
+    assert calls == 5 and preds[1] == ("P2", "0.2", "measure 2") and preds[4] == ("P5", "0.5", "measure 5")
+    # One odd answer early does not switch the saving off: the next two alike in a row stand.
+    preds, calls = run(tmp_path / "odd", five, often, {"P2": "L2 norm"})
+    assert calls == 4 and preds[1] == ("P2", "0.2", "L2 norm") and preds[4] == ("P5", "0.5", "AUROC")
     # A table headed otherwise is not of the shape, and neither is one with no header row.
     assert run(tmp_path / "other", [*five, sheet("Q9", "5", head="Layers")], often)[1] == 3
     bare = [[c for c in cells if c["role"] != "header"] for cells in five]
