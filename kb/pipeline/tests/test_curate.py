@@ -6,7 +6,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from kb.pipeline import cli, curate
+from kb.pipeline import cli, curate, database, graph
 from kb.pipeline import schema as schema_mod
 from kb.pipeline.agent import propose
 from kb.pipeline.agent.harness import Runner
@@ -98,6 +98,27 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path, monkey
     assert len(list((out / "rows").glob("*.jsonl"))) == 1
     report = (out / "report.md").read_text()
     assert "6 papers asked for, 3 collected, 1 gave rows. The database holds 1 rows and 1 entities." in report
+    assert (
+        "The knowledge graph is in graph/, one Parquet file for each table: 1 works, 1 entities, 1 statements, "
+        in report
+    )
+    assert "ids in the graph point at no row" not in report and (out / "graph" / "statement_score.parquet").is_file()
+    rows = database.stored_rows(out / "root", sha)
+    monkeypatch.setattr(graph, "loose", lambda tables: ["evidence: statement st:none"])
+    bad = {"addresses": 1, "resolve": 0, "without_address": 0}
+    monkeypatch.setattr(
+        graph, "check", lambda tables, original: {**bad, "wrong": [("st:1", "value", str(original("0")))]}
+    )
+    told = curate.graphed(out, schema_mod.load(schema_file)[0], rows, [])
+    assert "1 ids in the graph point at no row (the first of them):\n\n- evidence: statement st:none\n" in told
+    assert "- st:1, value: None\n" in told
+    monkeypatch.setattr(graph, "write", lambda tables, folder: 1 / 0)
+    assert curate.graphed(out, schema_mod.load(schema_file)[0], rows, []) == (
+        "\nThe knowledge graph was not written (ZeroDivisionError: division by zero).\n"
+    )
+    monkeypatch.undo()
+    monkeypatch.setenv("PIPELINE_ROWS", "fake:reader")
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     assert "| pmc:PMC1 | archived | 2 | 1 | 1 | 0 |" in report and "| PMC7 | not_found |  |  |  |  |" in report
     assert "- pmc:PMC2: stage rows error. the reader stopped" in report
     assert "- pmc:PMC2: prints no table in the files collected, and no record was read from its text" in report
