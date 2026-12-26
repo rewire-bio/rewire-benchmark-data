@@ -12,6 +12,9 @@ a row are answered alike (the same result columns with the same measures); that 
 the rest. About one answer in fifteen differs on a count column, so the run may start at any table,
 not only the first. Where no such run comes (sheets with one header row whose measure is said by
 each sheet's name), every table of the shape is asked.
+
+A sheet that holds several tables under one another, parted by empty rows and each with its own
+header (`block` on the grid's cells), is asked about block by block.
 """
 from __future__ import annotations
 
@@ -61,10 +64,17 @@ def load_tables(prepass_dir: Path) -> dict[str, list[dict]]:
     with (prepass_dir / "grid.jsonl").open() as fh:
         for line in fh:
             cell = json.loads(line)
-            key = grid_cells.table_key(cell["locator"])
+            key = part_key(cell)
             if key:
                 tables[key].append(cell)
     return tables
+
+
+def part_key(cell: dict) -> str | None:
+    """The table a cell is asked about with: its sheet or markup table, and the block of the sheet
+    where the sheet holds several tables under one another, each with its own header."""
+    key = grid_cells.table_key(cell["locator"])
+    return f"{key} (block {cell['block']})" if key and cell.get("block") else key
 
 
 def render(cells: list[dict], cfg: dict) -> tuple[str, list[str]]:
@@ -134,10 +144,11 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
             last = said[shapes[key]][-cfg["agreeing"] :]
             if given and len(last) == cfg["agreeing"] and all(used(a) == used(last[0]) for a in last):
                 stands[shapes[key]] = last[0]
+    part = {(grid_cells.table_key(c["locator"]), grid_cells.address_of(c["locator"])): key for key, cells in tables for c in cells}
     preds = []
     for p in grid_cells.extract(folder, prepass_dir, config):
         col = re.fullmatch(r"([A-Z]+)\d+|r\d+c(\d+)", p["address"])
-        role = roles.get((p["table_ref"], col.group(1) or col.group(2)))
+        role = roles.get((part.get((p["table_ref"], p["address"]), p["table_ref"]), col.group(1) or col.group(2)))
         if role and role["role"] == "result":
             preds.append({**p, "metric": role["metric"] or None, "unit": role["unit"] or None})
     return preds

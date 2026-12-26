@@ -149,6 +149,32 @@ def split_marker_text(text: str) -> tuple[str, str | None]:
     return t, ",".join(markers) or None
 
 
+def later_blocks(grid: dict, rows: list[int], cols: list[int], header_rows: set[int], numeric_share) -> dict[int, list[int]]:
+    """A sheet can hold several tables under one another, parted by an empty row, each with its
+    own header (the panels of a figure in one source-data sheet). A later block starts at the first
+    row after an empty row that holds no number, and its header is that row and the rows after it
+    up to the first row that is at least half numeric. Without a row of numbers before the next
+    empty row it is no table (a note under the data). {first row: its header rows}."""
+
+    def valued(r: int) -> list[dict]:
+        return [grid[(r, c)] for c in cols if (r, c) in grid and grid[(r, c)]["display"].strip()]
+
+    full = [r for r in rows if valued(r)]
+    out: dict[int, list[int]] = {}
+    for at, r in enumerate(full):
+        if at == 0 or full[at - 1] == r - 1 or r in header_rows or numeric_share(valued(r)) > 0:
+            continue
+        heads = []
+        for k in full[at:]:
+            if heads and k != heads[-1] + 1:
+                break  # the next empty row
+            if numeric_share(valued(k)) >= 0.5:
+                out[r] = heads
+                break
+            heads.append(k)
+    return out
+
+
 def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: set[int] | None) -> None:
     """Role rule (README, "Parser roles").
 
@@ -166,6 +192,7 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
         cells = [x for x in cells if x["display"].strip()]
         return (sum(is_numeric(x["value"]) for x in cells) / len(cells)) if cells else 0.0
 
+    later: dict[int, list[int]] = {}  # the first row of each later block, with its header rows
     if header_rows is None:
         header_rows = set()
         for r in rows:
@@ -175,7 +202,12 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
             header_rows.add(r)
         if len(header_rows) == len(rows):
             header_rows = {rows[0]} if rows else set()
-    body = [r for r in rows if r not in header_rows]
+        later = later_blocks(grid, rows, cols, header_rows, numeric_share)
+    block_of = {}
+    for start in sorted(later):
+        block_of.update({r: start for r in rows if r >= start})
+    headed = header_rows | {r for heads in later.values() for r in heads}
+    body = [r for r in rows if r not in headed]
     stub_cols = []
     for c in cols:
         share = numeric_share([grid[(r, c)] for r in body if (r, c) in grid])
@@ -206,7 +238,7 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
         if len(valued) == 1 and (valued[0] == (stub_cols[0] if stub_cols else cols[0]) or grid[(r, valued[0])].get("full_width")) and len(cols) > 1:
             block_rows.add(r)
     for (r, c), cell in grid.items():
-        if r in header_rows:
+        if r in headed:
             cell["role"] = "header"
         elif r in block_rows or c in stub_cols or c in inner_stubs:
             cell["role"] = "stub"
@@ -219,9 +251,12 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
         x = covered.get((r, c))
         return x["display"] if x else ""
 
+    # A header row of a later block that holds one cell is the block's title ("excl. human reads"
+    # over its own line of headings): it names every value of the block, as a block label does.
+    titles = {r for heads in later.values() for r in heads if len([c for c in cols if text_at(r, c).strip()]) == 1}
     current_block: list[str] = []
     for r in rows:
-        if r in block_rows:
+        if r in block_rows or r in titles:
             current_block = [text_at(r, c) for c in cols if text_at(r, c).strip()][:1]
         for c in cols:
             cell = grid.get((r, c))
@@ -229,7 +264,12 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
                 continue
             own = [sc for sc in inner_stubs if sc < c][-1:] or stub_cols
             cell["row_labels"] = list(current_block) + [text_at(r, sc) for sc in own]
-            cell["column_headers"] = [text_at(hr, c) for hr in sorted(header_rows)]
+            heads = [hr for hr in later[block_of[r]] if hr not in titles] if r in block_of else sorted(header_rows)
+            cell["column_headers"] = [text_at(hr, c) for hr in heads]
+    for n, start in enumerate(sorted(later), 2):
+        for (r, _), cell in grid.items():
+            if block_of.get(r) == start:
+                cell["block"] = n
     for cell in grid.values():
         cell.pop("_block_row", None)
         cell.setdefault("row_labels", [])
