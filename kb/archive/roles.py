@@ -137,7 +137,10 @@ def apply(archived: dict[str, dict], rows: list[dict], read, pdf_text=None) -> t
         undone = first == row["role"]
         changed = {**file, "role": row["role"], "role_was": None if undone else first,
                    "role_changed_because": None if undone else row["reason"], **({"check": check} if check else {}),
-                   **({"doi_seen": seen} if seen else {})}
+                   **({"doi_seen": seen} if seen else {}),
+                   # A file that passes the byte check as an article format is that format: JATS
+                   # without an XML declaration was once recorded as plain text.
+                   **({"media_type": MEDIA[row["role"]]} if check and file.get("media_type") == "text/plain" else {})}
         a = archived[row["work_id"]]["work"]
         works.setdefault(row["work_id"], {**{k: a.get(k) for k in ("work_id", "kind", "title", "year")},
                                           "flags": [], "versions": [], "files": []})["files"].append(changed)

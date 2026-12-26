@@ -201,23 +201,6 @@ jobs:
           echo "unindexed objects (sha256, bytes, media type, DOI seen):"
           python -c "import json,sys; [print(r['sha256'], r['bytes'], r['media_type'], r['doi_seen'] or '-') for r in map(json.loads, open(sys.argv[1]))]" "$RUNNER_TEMP/out/index/unindexed.jsonl"
           { echo '### Archive build'; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          python - "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
-          import json, sys, collections
-          rows = [json.loads(l) for l in open(sys.argv[1])]
-          g = collections.defaultdict(list)
-          for r in rows:
-              if r.get("role") in ("article-pdf", "article-xml", "article-html"):
-                  g[(r["work_id"], r["role"])].append(r)
-          keys = ("path", "bytes", "sha256", "second_copy", "default_because", "origin", "first_seen_at", "version", "media_type")
-          for k, v in sorted(g.items()):
-              if len(v) > 1:
-                  for r in v:
-                      print("DBG-GROUP", json.dumps([*k, *[r.get(x) for x in keys]]))
-          for r in rows:
-              if r.get("role") == "other" and (r.get("media_type") == "text/plain" or str(r.get("path", "")).endswith(".txt")):
-                  print("DBG-OTHER", json.dumps([r["work_id"], *[r.get(x) for x in keys]]))
-          print("DBG-KEYS", sorted(rows[0]))
-          PY
       - name: Check the index and the metadata against the specification (docs/spec/archive-and-data.md)
         if: steps.waiting.outputs.run == 'true'
         env:
