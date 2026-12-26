@@ -255,18 +255,52 @@ def held_since(inventory: dict | None) -> dict[str, int]:
     return since
 
 
+# The version of the paper an address names: v2 at the end of an arXiv id, or of a bioRxiv or medRxiv DOI.
+VERSION_NAMED = re.compile(
+    r"arxiv\.org/(?:abs|pdf|html)/[^?#]*?\d[vV](\d+)(?:\.pdf)?(?:[?#]|$)"
+    r"|(?:bio|med)rxiv\.org/[^?#]*?10\.\d{4,9}/[^/?#]*?\d[vV](\d+)(?:[./?#]|$)"
+)
+
+
+def version_named(origin: str | None) -> int | None:
+    m = VERSION_NAMED.search(origin or "")
+    return int(m.group(1) or m.group(2)) if m else None
+
+
+def versions_apart(files: list[dict]) -> dict[str, float]:
+    """sha256 -> how late a version of the paper each file of one role is, where any address names
+    one. A file whose address names none is older than every version fetched after it, and just
+    later than the latest version fetched before it or with it."""
+    named = {f["sha256"]: version_named(f.get("origin")) for f in files}
+    if not any(named.values()):
+        return {}
+    out = {}
+    for f in files:
+        n, at = named[f["sha256"]], f.get("first_seen_at") or ""
+        if n is None:
+            before = [named[g["sha256"]] for g in files if named[g["sha256"]] and at and (g.get("first_seen_at") or "9") <= at]
+            n = max(before) + 0.5 if before else 0
+        out[f["sha256"]] = n
+    return out
+
+
 def one_default(work: dict, inventory: dict | None) -> dict:
     """The work with exactly one file of each full-text role left without `second_copy` (rule A37):
-    the one the work held first; of those, the publisher's before a repository's copy; then the one
-    fetched first, by its recorded date; then the smaller sha256. The mark says only that a file is
-    not the one a reader takes by default."""
+    the latest version of the paper, where the addresses name versions; then the one the work held
+    first; of those, the publisher's before a repository's copy; then the one fetched first, by its
+    recorded date; then the smaller sha256. The mark says only that a file is not the one a reader
+    takes by default."""
     since = held_since(inventory)
     later = max(since.values(), default=0) + 1
+    version: dict[str, float] = {}
+    for role in FULL_TEXT:
+        version.update(versions_apart([f for f in work["files"] if f["role"] == role]))
 
     def order(f: dict) -> tuple:
         host = (urlsplit(f.get("origin") or "").hostname or "").removeprefix("www.")
         fetched = f.get("first_seen_at")
-        return since.get(f["sha256"], later), host in REPOSITORY_COPY, fetched is None, fetched or "", f["sha256"]
+        return (-version.get(f["sha256"], 0), since.get(f["sha256"], later), host in REPOSITORY_COPY,
+                fetched is None, fetched or "", f["sha256"])  # fmt: skip
 
     # a default named by an approved list (rule A40) outranks the order, while the file has the role
     first = {}

@@ -1563,3 +1563,34 @@ def test_a_file_corrected_to_an_article_role_takes_that_format_when_it_was_recor
     works, report = roles.apply(archived, rows, lambda sha: b"<article/>")
     assert [(f["role"], f["media_type"]) for f in works[0]["files"]] == [("article-xml", "application/xml"), ("article-pdf", "application/pdf")]
     assert "media_type" in migrate.CORRECTED and len(report["corrected"]) == 2
+
+
+def test_the_latest_version_an_address_names_is_the_default_ahead_of_the_file_held_first():
+    """Rule A37, first step: versions named by the addresses outrank "held first"."""
+    v1, v4, bare, pub = "a" * 64, "b" * 64, "c" * 64, "d" * 64
+    at = lambda sha, role, url, seen: {"sha256": sha, "role": role, "media_type": "x", "origin": url, "first_seen_at": seen}
+    held = {"versions": {"v1": {"state": {v1: ["article.html"], pub: ["article.xml"]}},
+                         "v2": {"state": {v1: ["article.html"], pub: ["article.xml"], v4: ["article-2.html"], bare: ["article-2.xml"]}}}}  # fmt: skip
+    default = lambda w, role: [x["sha256"] for x in w["files"] if x["role"] == role and not x.get("second_copy")]
+    w = migrate.one_default({"work_id": "arxiv:2408.10609", "files": [
+        at(v1, "article-html", "https://arxiv.org/html/2408.10609v1", "2026-12-01"),
+        at(v4, "article-html", "https://arxiv.org/html/2408.10609v4", "2026-12-25"),
+        # no address names a version in this role: the order is as before
+        at(pub, "article-xml", "https://publisher.org/a.xml", "2026-12-01"),
+        at(bare, "article-xml", "https://europepmc.org/a.xml", "2026-12-25")]}, held)  # fmt: skip
+    assert default(w, "article-html") == [v4] and default(w, "article-xml") == [pub]
+    # an address that names no version: later than a version fetched before it, older than one fetched after
+    pdf = lambda seen: [at(v1, "article-pdf", "https://arxiv.org/pdf/2406.10391v1", "2026-12-10"),
+                        at(bare, "article-pdf", "https://arxiv.org/pdf/2406.10391", seen)]  # fmt: skip
+    assert default(migrate.one_default({"work_id": "w", "files": pdf("2026-12-25")}, None), "article-pdf") == [bare]
+    assert default(migrate.one_default({"work_id": "w", "files": pdf("2026-12-01")}, None), "article-pdf") == [v1]
+    assert default(migrate.one_default({"work_id": "w", "files": pdf(None)}, None), "article-pdf") == [v1]
+    # a list (rule A40) still outranks the order
+    listed = [{**x, **({"default_because": "fuller-text"} if x["sha256"] == v1 else {})} for x in pdf("2026-12-25")]
+    assert default(migrate.one_default({"work_id": "w", "files": listed}, None), "article-pdf") == [v1]
+    named = migrate.version_named
+    assert named("https://www.biorxiv.org/content/10.64898/2026.10.02.756289v2.full.pdf") == 2
+    assert named("https://www.medrxiv.org/content/10.1101/2024.01.02.24300001v3") == 3
+    assert named("https://arxiv.org/pdf/2406.10391V2.pdf") == 2
+    assert named("https://www.biorxiv.org/content/early/2017/09/25/192872.source.xml") is None
+    assert named("https://publisher.org/review2.pdf") is None and named(None) is None
