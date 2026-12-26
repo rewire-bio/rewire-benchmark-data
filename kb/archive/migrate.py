@@ -63,6 +63,9 @@ def sniff(data: bytes) -> str:
     low = head[:512].lower()
     if b"<html" in low or b"<!doctype html" in low:
         return "text/html"
+    # JATS as PMC's open-data bucket serves it: no XML declaration, the article element first.
+    if re.match(rb"<!doctype\s+(article|pmc-articleset)\b|<(article|pmc-articleset)[\s>]", low):
+        return "application/xml"
     try:
         data[:4096].decode("utf-8")
         return "text/plain"
@@ -94,7 +97,7 @@ def commit(root: Path) -> str:
 
 LEARNED = ("packed_kind", "not_unpacked", "unpacked_from", "default_because")
 # A corrected role (section 4.2) travels as one: the role, the role the file had, the reason, and the check.
-CORRECTED = ("role", "role_was", "role_changed_because", "check", "doi_seen")
+CORRECTED = ("role", "role_was", "role_changed_because", "check", "doi_seen", "media_type")
 VERSION_DIR = re.compile(r"^v\d+$")
 
 

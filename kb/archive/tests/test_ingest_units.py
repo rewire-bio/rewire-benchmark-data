@@ -119,6 +119,9 @@ def test_an_upload_names_its_work_by_the_doi_in_the_article_and_refuses_a_file_i
 def test_store_helpers_read_types_from_bytes_and_list_what_no_work_names(tmp_path, monkeypatch):
     migrate = ingest.migrate
     assert migrate.sniff(b"  <!DOCTYPE html><p>x</p>") == "text/html"
+    assert migrate.sniff(b"<!DOCTYPE article PUBLIC \"-//NLM//DTD JATS\"><article>") == "application/xml"
+    assert migrate.sniff(b"<article xmlns:xlink=\"x\"><front/></article>") == "application/xml"
+    assert migrate.sniff(b"<articles are words") == "text/plain"
     assert migrate.sniff(b"plain words") == "text/plain"
     assert migrate.sniff(b"\xff\xfe\x00\x81binary") == "application/octet-stream"
     known = ingest.put_object(tmp_path, b"indexed already")

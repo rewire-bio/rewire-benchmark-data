@@ -1548,3 +1548,18 @@ def test_a_preprint_held_as_the_article_takes_the_role_preprint_on_the_doi_it_pr
                      ({"role": "other"}, "go together"), ({"reason": "no-body"}, "go together")):
         with pytest.raises(SystemExit, match=why):
             roles.apply(archived, [{**row, **bad}], read, pdf_text=lambda raw: raw.decode())
+
+
+def test_a_file_corrected_to_an_article_role_takes_that_format_when_it_was_recorded_as_plain_text(monkeypatch):
+    import ingest
+    import roles
+
+    monkeypatch.setattr(ingest, "check", lambda data, media: ("ok", 5000))
+    files = [{"sha256": "a" * 64, "role": "other", "media_type": "text/plain"},
+             {"sha256": "b" * 64, "role": "other", "media_type": "application/pdf"}]
+    archived = {"doi:10.1/j": {"work": {"work_id": "doi:10.1/j", "kind": "paper", "title": "J", "year": 2026, "files": files}}}
+    rows = [{"work_id": "doi:10.1/j", "sha256": "a" * 64, "role": "article-xml", "reason": "passes-the-byte-check"},
+            {"work_id": "doi:10.1/j", "sha256": "b" * 64, "role": "article-pdf", "reason": "passes-the-byte-check"}]
+    works, report = roles.apply(archived, rows, lambda sha: b"<article/>")
+    assert [(f["role"], f["media_type"]) for f in works[0]["files"]] == [("article-xml", "application/xml"), ("article-pdf", "application/pdf")]
+    assert "media_type" in migrate.CORRECTED and len(report["corrected"]) == 2
