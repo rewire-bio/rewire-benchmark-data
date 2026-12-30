@@ -355,6 +355,7 @@ def test_the_measures_a_printed_name_holds_are_read_with_the_vocabulary():
     assert e2e.measures(vocab, "Precision and Recall") == set()  # ambiguous multi-metric phrase does not match either
     assert e2e.measures(vocab, "F1 scores") == {"f1-score"} and e2e.measures(vocab, "L2 AUROC") == {"auroc"}
     assert e2e.measures(vocab, "unreported") == set() and e2e.measures(vocab, "Epitope Recovery Records (%)") == set()
+    assert e2e.measures(vocab, "AUROC") == {"auroc"}
 
 
 def test_a_value_folded_into_its_duplicate_is_recorded_by_the_result_that_stands_for_it(monkeypatch):

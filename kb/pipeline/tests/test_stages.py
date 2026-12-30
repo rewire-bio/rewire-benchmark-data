@@ -950,6 +950,37 @@ def test_extract_stage_stops_on_out_of_credit(ctx, monkeypatch):
     with pytest.raises(stage_mod.Stop, match="no credit left"):
         ExtractStage().run(Work(work_id="doi:10.1/a", kind="paper", files=[]), {}, ctx)
 
+    class BoomEx(FakeEx):
+        def extract(self, *a, **k):
+            raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr("kb.pipeline.stages.extract.extractor", lambda: BoomEx())
+    with pytest.raises(RuntimeError, match="unexpected failure"):
+        ExtractStage().run(Work(work_id="doi:10.1/a", kind="paper", files=[]), {}, ctx)
+
+
+def test_records_stage_passes_records_model_to_results_gate(linked, monkeypatch):
+    from kb.pipeline.stages.records import RecordsStage
+
+    monkeypatch.delenv("PIPELINE_RESULTS_GATE", raising=False)
+    monkeypatch.setenv("PIPELINE_RECORDS_MODEL", "deepseek/deepseek-v4.1-flash")
+    seen_models: list[str | None] = []
+    gate = legacy.file("intake/results.py", "kb_intake_results")
+    monkeypatch.setattr(gate, "judge", lambda preds, title, s, model=None: seen_models.append(model) or {})
+    linked.settings.pop("results", None)
+    linked.settings["writer"] = lambda: types.SimpleNamespace(
+        build=lambda *a, **k: {
+            "records": GOOD,
+            "entity_requests": [],
+            "metric_requests": [],
+            "counts": {"written": 1},
+            "fates": [],
+        },
+        Vocab=lambda: "V",
+    )
+    RecordsStage().run(make_work(), {"extract": EXTRACTION}, linked)
+    assert seen_models == ["deepseek/deepseek-v4.1-flash"]
+
 
 # ----------------------------------------------------------------------------- link, two-step linker
 
