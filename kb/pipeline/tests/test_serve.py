@@ -582,3 +582,16 @@ def test_same_as_joins_a_name_and_the_same_name_written_with_a_noun(tmp_path):
     ]
     # a part of the thing is not the thing, and a head nobody prints alone joins nothing
     assert served.same_as("ClinVar variants")["same"] == [] and served.same_as("Lone dataset")["same"] == []
+
+
+def test_corpus_reads_prebuilt_names_pass_and_cast_keeps_not_systems(tmp_path):
+    from kb.pipeline import corpus_pass
+
+    put(tmp_path, PAPER, "mentions", {"work_id": PAPER, "mentions": [tagged("p1", "ClinVar")]})
+    corpus_pass.names(tmp_path, lambda: {})
+    served = serve.Derived(tmp_path, record_names=lambda: {})
+    db = served.corpus()
+    assert served.corpus() is db
+    assert db.execute("select name from name").fetchall() == [("ClinVar",)]
+    cast_names = list(serve._cast({"members": [], "data": [], "not_systems": {"Baseline": "not a tool"}}))
+    assert cast_names == [("not a system", "Baseline")]

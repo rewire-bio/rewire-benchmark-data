@@ -43,7 +43,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import corpus_db
+from kb.pipeline import corpus_db, corpus_pass
 from kb.pipeline.contracts import Envelope, Mentions
 from kb.pipeline.mentions import Names
 from kb.pipeline.stage import Stage
@@ -132,6 +132,7 @@ def _cast(payload: dict) -> Iterator[tuple[str, str]]:
         yield from (("system", name) for name in [member.get("name", ""), *member.get("printed", [])])
     for data in payload.get("data", []):
         yield from ((data.get("kind") or "dataset", name) for name in [data.get("name", ""), *data.get("printed", [])])
+    yield from (("not a system", label) for label in payload.get("not_systems") or {})
 
 
 def _links(payload: dict) -> Iterator[tuple[str, str]]:
@@ -641,9 +642,18 @@ class Derived:
     # ------------------------------------------------------------- the names of the whole archive
 
     def corpus(self) -> sqlite3.Connection:
-        """Every paper's mentions as one database (kb/pipeline/corpus_db.py). Built on first use and
-        again when a mentions output has been written: the outputs of other stages do not change it."""
+        """Every paper's mentions as one database (kb/pipeline/corpus_db.py). Reads the prebuilt
+        whole-corpus `names` pass when current (rule C5), otherwise builds from stored mentions."""
         with self.lock:
+            prebuilt = corpus_pass.current(self.root, corpus_pass.NAMES)
+            if prebuilt is not None and (prebuilt / corpus_pass.NAMES_FILE).is_file():
+                sig = ("prebuilt", str(prebuilt))
+                if self._corpus and self._corpus[0] == sig:
+                    return self._corpus[1]
+                db = sqlite3.connect(":memory:", check_same_thread=False)
+                db.deserialize(corpus_pass.read(prebuilt, corpus_pass.NAMES_FILE))
+                self._corpus = (sig, db)
+                return db
             signature = self._signature("mentions")
             if self._corpus and self._corpus[0] == signature:
                 return self._corpus[1]

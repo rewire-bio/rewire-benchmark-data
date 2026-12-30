@@ -17,6 +17,7 @@ dependencies = [
     "scipy==1.14.1",
     "xlrd==2.0.1",
     "duckdb>=2.0.1",
+    "rapidfuzz>=3.0",
 ]
 
 [project.scripts]

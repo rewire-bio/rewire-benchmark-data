@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import corpus, corpus_db, mentions, name_groups
+from kb.pipeline import corpus, corpus_db, mentions, name_groups, same_names
 from kb.pipeline.contracts import Envelope, Mentions
 from kb.pipeline.stage import fingerprint
 
@@ -36,6 +36,8 @@ NAMES = "names"
 NAMES_FILE = "names.sqlite"
 GROUPS = "groups"
 GROUPS_FILE = "groups.sqlite"
+SAME = "same"
+SAME_FILE = "same.sqlite"
 
 
 def folder(root: Path, name: str) -> Path:
@@ -171,5 +173,38 @@ def groups(root: Path) -> dict[str, Any]:
         return {GROUPS_FILE: bytes(db.serialize()), "summary.json": (json.dumps(made, indent=1) + "\n").encode()}
 
     out = write(root, GROUPS, groups_version(), inputs, make)
+    summary = json.loads((out / "summary.json").read_text())
+    return {"folder": str(out.relative_to(root)), **summary}
+
+
+def same_version() -> str:
+    return fingerprint([Path(__file__), Path(same_names.__file__)])
+
+
+def same(root: Path, embed: same_names.Embedder, embedder_name: str = "") -> dict[str, Any]:
+    """Build the pass `same` from the current `names` and `groups` outputs."""
+    names_dir = current(root, NAMES)
+    groups_dir = current(root, GROUPS)
+    if names_dir is None or groups_dir is None:
+        raise ValueError("the passes names and groups must have current outputs: build them first")
+    nm = json.loads((names_dir / "manifest.json").read_text())
+    gm = json.loads((groups_dir / "manifest.json").read_text())
+    inputs = [
+        {"stage": NAMES, "version": nm["version"], "work_id": "", "sha256": nm["files"][NAMES_FILE]["sha256"]},
+        {"stage": GROUPS, "version": gm["version"], "work_id": "", "sha256": gm["files"][GROUPS_FILE]["sha256"]},
+        {"stage": "embedder", "version": embedder_name, "work_id": "", "sha256": ""},
+    ]
+    made: dict[str, Any] = {}
+
+    def make() -> dict[str, bytes]:
+        names_db = sqlite3.connect(":memory:")
+        names_db.deserialize(read(names_dir, NAMES_FILE))
+        groups_db = sqlite3.connect(":memory:")
+        groups_db.deserialize(read(groups_dir, GROUPS_FILE))
+        db = same_names.build(names_db, groups_db, embed)
+        made.update(same_names.summary(db))
+        return {SAME_FILE: bytes(db.serialize()), "summary.json": (json.dumps(made, indent=1) + "\n").encode()}
+
+    out = write(root, SAME, same_version(), inputs, make)
     summary = json.loads((out / "summary.json").read_text())
     return {"folder": str(out.relative_to(root)), **summary}

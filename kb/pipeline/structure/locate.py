@@ -17,7 +17,7 @@ import re
 from collections import defaultdict
 
 from kb.pipeline.structure import pdf, read
-from kb.pipeline.structure.model import Address, Cell, Document, Table
+from kb.pipeline.structure.model import Address, Cell, Document, Passage, Table
 
 squash = pdf.squash
 
@@ -60,6 +60,7 @@ class Locator:
         self.by_text: dict[tuple[str, str | None, str], list[tuple[Table, Cell]]] = defaultdict(list)
         self.by_place: dict[tuple[str, str | None, int, int], list[tuple[Table, Cell]]] = defaultdict(list)
         self.passages = defaultdict(list)
+        self.passages_all: list[tuple[str, Passage]] = []
         self.lines: dict[tuple[str, int, int], list[Cell]] = defaultdict(list)
         self.printed: dict[tuple[str, int, int], str] = {}
         self.files = set()
@@ -75,7 +76,9 @@ class Locator:
                     self.lines[table.id, 1, i].append(cell)
         for passage in document.passages:
             self.files.add(passage.address.file)
-            self.passages[passage.address.file, passage.address.member].append((squash(passage.text), passage))
+            squashed = squash(passage.text)
+            self.passages[passage.address.file, passage.address.member].append((squashed, passage))
+            self.passages_all.append((squashed, passage))
 
     def line(self, table: Table, axis: int, i: int) -> str:
         key = (table.id, axis, i)
@@ -138,6 +141,23 @@ class Locator:
         has = [p for text, p in held if wanted in text]
         if not has:  # a text layer cuts a word at a line end, and a reader joins it again
             has = [p for text, p in held if wanted.replace("-", "") in text.replace("-", "")]
+        if not has:  # a quote that crosses a block boundary matches consecutive passages
+            has = [
+                held[i][1]
+                for i in range(len(held) - 1)
+                if wanted in held[i][0] + held[i + 1][0] and printed in held[i][0] + held[i + 1][0]
+            ]
         if len(has) == 1:
             return has[0].address, ""
         return None, SEVERAL_PASSAGES if has else NO_SENTENCE
+
+    def figure(self, figure_id: str | None, caption: str | None) -> Found:
+        """Locate a figure by matching its printed id/label or caption in document passages."""
+        for raw in (figure_id or "", caption or ""):
+            target = squash(raw)
+            if len(target) < 4:
+                continue
+            hits = [p for text, p in self.passages_all if target in text]
+            if len(hits) == 1:
+                return hits[0].address, ""
+        return None, "read from a figure, which the store does not read"

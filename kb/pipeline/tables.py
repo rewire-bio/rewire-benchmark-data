@@ -323,7 +323,30 @@ def check(root: Path, sample: int = 0) -> dict[str, Any]:
                 elif not file.is_file() or sha256(file) != said[table]["sha256"]:
                     wrong.append(f"{file.relative_to(root)}: the file is not the one listed")
     wrong += check_merged(Path(root))
+    if not wrong:
+        wrong += check_api_parity(Path(root))
     return {"checked": checked, "wrong": wrong}
+
+
+def check_api_parity(root: Path) -> list[str]:
+    """Rule P18: API row counts over the table files match the current envelopes' row counts."""
+    at = pointer(root, CURRENT)
+    if at is None:
+        return []
+    reader = Tables(root)
+    overview = {t["table"]: t for t in reader.overview()["tables"]}
+    expected: dict[str, int] = {}
+    for entry in current_rows(Derived(root, text=False)):
+        path = root / entry["file"]
+        made = rows_of(entry["stage"], json.loads(path.read_text()), "")
+        for table, rows in made.items():
+            expected[table] = expected.get(table, 0) + len(rows)
+    wrong = []
+    for table in sorted(set(overview) | set(expected)):
+        got, want = overview.get(table, {}).get("rows", 0), expected.get(table, 0)
+        if got != want:
+            wrong.append(f"api parity {table}: tables report {got} rows, envelopes have {want}")
+    return wrong
 
 
 def check_merged(root: Path) -> list[str]:

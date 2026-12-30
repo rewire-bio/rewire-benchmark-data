@@ -281,3 +281,35 @@ def test_structure_docling_and_reader_failures(ctx, monkeypatch, tmp_path):
     reader = table_reader.Reader(tmp_path, 1.0, "deepseek/deepseek-v4.1-flash", post=broke_post)
     with pytest.raises(Stop, match="no credit left"):
         reader.ask("image/png", b"x", "t", "n")
+
+
+def test_locator_cross_block_sentence_and_figure_address():
+    from kb.pipeline.structure.locate import Locator
+    from kb.pipeline.structure.model import Address, Document, Parser, Passage
+
+    sha_id = "a" * 64
+    p1 = Passage(
+        id="p1",
+        text="AlphaGenome achieved strong",
+        address=Address(file=sha_id, kind="xpath", value="/p[1]", exact="AlphaGenome achieved strong"),
+    )
+    p2 = Passage(
+        id="p2",
+        text="AUROC of 0.94 on ClinVar.",
+        address=Address(file=sha_id, kind="xpath", value="/p[2]", exact="AUROC of 0.94 on ClinVar."),
+    )
+    fig = Passage(
+        id="p3",
+        text="Figure 2. Comparison of splicing predictors.",
+        address=Address(
+            file=sha_id, kind="xpath", value="/fig[2]", exact="Figure 2. Comparison of splicing predictors."
+        ),
+    )
+    doc = Document(work_id="doi:10.1/x", parser=Parser(name="t", version="1"), files=[], passages=[p1, p2, fig])
+    loc = Locator(doc)
+    found, why = loc.sentence(sha_id, "0.94", "achieved strong AUROC of 0.94 on ClinVar")
+    assert found == p1.address and why == ""
+    f_addr, f_why = loc.figure("Figure 2", "Comparison of splicing")
+    assert f_addr == fig.address and f_why == ""
+    miss, m_why = loc.figure("Fig", None)
+    assert miss is None and "figure" in m_why

@@ -51,7 +51,7 @@ def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path
     assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
     assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
     assert tables(path) == sorted(
-        ["made_by", "meta", "name", "same_name", *export.TABLES, *export.CORPUS, *export.ARCHIVE]
+        ["corpus_same", "made_by", "meta", "name", "same_name", *export.TABLES, *export.CORPUS, *export.ARCHIVE]
     )
 
 

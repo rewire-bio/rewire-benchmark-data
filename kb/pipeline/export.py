@@ -249,6 +249,36 @@ def same_names(root: Path, printed: dict[str, set[str]]) -> Iterator[tuple[str, 
                 yield file.stem, group["kind"], names[0], name, group.get("why", "")
 
 
+def corpus_same_rows(root: Path) -> Iterator[tuple[str, str, str, str]]:
+    """Rows of `corpus_same`: (key, kind, entity, why) from prebuilt `same` and `groups` passes."""
+    from kb.pipeline import corpus_pass
+
+    seen: set[tuple[str, str]] = set()
+    same_dir = corpus_pass.current(root, corpus_pass.SAME)
+    if same_dir is not None and (same_dir / corpus_pass.SAME_FILE).is_file():
+        conn = sqlite3.connect(":memory:")
+        conn.deserialize(corpus_pass.read(same_dir, corpus_pass.SAME_FILE))
+        for a, _b, b_name, family, cosine, spelling, noun in conn.execute(
+            "select a, b, b_name, family, cosine, spelling, noun from pair where same = 1 order by a, b"
+        ):
+            why = f"noun_rule; cos={cosine}; fuzz={spelling}" if noun else f"cos={cosine}; fuzz={spelling}"
+            if (a, family) not in seen:
+                seen.add((a, family))
+                yield a, family, b_name, why
+        conn.close()
+    groups_dir = corpus_pass.current(root, corpus_pass.GROUPS)
+    if groups_dir is not None and (groups_dir / corpus_pass.GROUPS_FILE).is_file():
+        conn = sqlite3.connect(":memory:")
+        conn.deserialize(corpus_pass.read(groups_dir, corpus_pass.GROUPS_FILE))
+        for key, kind, grp, noun in conn.execute(
+            "select key, kind, grp, noun from member where noun != '' and key != grp order by key"
+        ):
+            if (key, kind) not in seen:
+                seen.add((key, kind))
+                yield key, kind, grp, f"noun={noun}"
+        conn.close()
+
+
 def listed(index: Path) -> set[str]:
     """The works the bucket index lists. A withdrawn or merged-away work has no line in it."""
     with (index / "works.jsonl").open() as fh:
@@ -290,6 +320,7 @@ def export(
         db.execute(f'create table "{table}"({", ".join(f'"{f}"' for f in (*fields, "head"))})')
         db.execute(f'create index "{table}_work" on "{table}"(work_id)')
     db.execute("create table same_name(schema, kind, entity, printed, why, head)")
+    db.execute("create table corpus_same(key, kind, entity, why, head)")
     db.execute("create table made_by(stage, version, head, git_commit, created_at, contract, settings)")
     db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work_id unindexed)")
     counts: Counter[str] = Counter()
@@ -368,6 +399,9 @@ def export(
     for found in same_names(root, in_rows):
         db.execute("insert into same_name values(?,?,?,?,?,?)", [*map(clip, found), head])
         counts["same_name"] += 1
+    for found in corpus_same_rows(root):
+        db.execute("insert into corpus_same values(?,?,?,?,?)", [*map(clip, found), head])
+        counts["corpus_same"] += 1
     for stage, version in sorted(versions):
         # what made this version, as the run that first wrote it described it (store.Store.describe)
         made = json.loads(read_text(derived.store.folder(derived.stages[stage].folder, version) / VERSION_FILE) or "{}")
@@ -382,6 +416,9 @@ def export(
         "what": "Pipeline output, as extracted from each paper. Separate from the released records.",
     }
     db.executemany("insert into meta values(?,?)", [(k, str(v)) for k, v in meta.items()])
+    for table in (*TABLES, *ARCHIVE):
+        db.execute(f'create index if not exists "{table}_work_lower" on "{table}"(lower(work_id))')
+    db.execute("create index if not exists same_name_lookup on same_name(schema, printed, kind)")
     db.commit()
     db.execute("vacuum")
     db.close()
