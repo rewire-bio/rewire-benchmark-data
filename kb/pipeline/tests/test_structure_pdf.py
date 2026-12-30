@@ -435,3 +435,60 @@ def test_a_value_with_its_interval_under_it_is_one_cell():
         [word("n.s.", 60, 75, 19), word("(0.54)", 78, 100, 19)],
     ]
     assert pdf.runs("n.s. (0.54)", column) == [(60, 19, 100, 26)]
+
+
+def test_two_tables_stacked_in_one_frame_are_two_tables():
+    top = [["Initialization", "EF (SFT)", "EF (RL)"], ["Random", "3.1", "4.0"], ["ESM", "3.9", "4.8"]]
+    below = [
+        ["Training strategy", "EF", "nAUC (%) / FH (%)"],
+        ["SFT", "4.83", "17.2 / 23.2"],
+        ["GRPO", "4.29", "14.9 / 20.5"],
+    ]
+    parts = pdf.stacked({"label": "Table 3", "header_rows": 1, "rows": top + below})
+    assert [(p["header_rows"], p["rows"], p["label"]) for p in parts] == [(1, top, "Table 3"), (1, below, "Table 3")]
+    assert (
+        len(
+            pdf.stacked(
+                {
+                    "label": "",
+                    "header_rows": 1,
+                    "rows": top + below + [["Data", "Hits", "Rate"], ["A", "5", "0.5"], ["B", "7", "0.7"]],
+                }
+            )
+        )
+        == 3
+    )
+
+    def whole(*body):
+        grid = {"label": "", "header_rows": 1, "rows": [top[0], top[1], *body, top[2]]}
+        return pdf.stacked(grid) == [grid]
+
+    # A group name, words that repeat, a heading said again, a row with a number, and a line of
+    # names with no numbers under it or over it are all rows of the one table.
+    assert (
+        whole(["Protein models", "", ""])
+        and whole(["Large", "n.a.", "n.a."])
+        and whole(["Large", "OOM", "n.a."], ["XL", "OOM", "1.0"])
+    )
+    assert whole(["Again", "EF (SFT)", "Other"], ["x", "EF (SFT)", "1"]) and whole(["Large", "failed", "2.0"])
+    assert whole(["Names", "A", "B"], ["group", "words", "only"])
+    settings = [["Setting", "Value", "Note"], ["Layers", "12", "3 blocks"], ["Optimizer", "AdamW", "Used in training"],
+                ["Learning rate", "1e-4", "5 warm-up epochs"], ["Schedule", "cosine", "to zero"]]  # fmt: skip
+    assert pdf.stacked({"label": "", "header_rows": 1, "rows": settings}) == [
+        {"label": "", "header_rows": 1, "rows": settings}
+    ]
+    assert pdf.stacked(
+        {"label": "", "header_rows": 1, "rows": [top[0], ["Names", "A", "B"], ["x", "1", "2"], ["y", "3", "4"]]}
+    )[0]["rows"][1] == ["Names", "A", "B"]
+    blank_stub = [["", "EF", "nAUC (%) / FH (%)"], *below[1:]]
+    assert len(pdf.stacked({"label": "Table 3", "header_rows": 1, "rows": top + blank_stub})) == 2
+    assert whole(["2024", "A", "B"]) and whole(["One", "x"])
+    assert pdf.stacked({"label": "", "header_rows": 1, "rows": [*top, ["One", "x"], top[1], top[2]]})[0]["rows"][3] == [
+        "One",
+        "x",
+    ]
+    # a repeated heading inside a 6-row table hits the heading-repeat continue line
+    repeat_in_six = [*top, ["Again", "EF (SFT)", "Other"], top[1], top[2]]
+    assert pdf.stacked({"label": "", "header_rows": 1, "rows": repeat_in_six}) == [
+        {"label": "", "header_rows": 1, "rows": repeat_in_six}
+    ]
