@@ -363,7 +363,10 @@ def stacked(grid: dict[str, Any]) -> list[dict[str, Any]]:
 
     def names(r: int) -> bool:
         cells = [c.strip() for c in rows[r]]
-        return len(cells) > 2 and all(c and re.search(r"[^\W\d_]", c) and not STARTS_NUMBER.match(c) for c in cells)
+        if len(cells) <= 2:
+            return False
+        stub_ok = not cells[0] or (bool(re.search(r"[^\W\d_]", cells[0])) and not STARTS_NUMBER.match(cells[0]))
+        return stub_ok and all(c and re.search(r"[^\W\d_]", c) and not STARTS_NUMBER.match(c) for c in cells[1:])
 
     def numeric(column: list[str]) -> bool:
         filled = [c for c in column if c.strip()]

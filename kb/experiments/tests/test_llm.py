@@ -589,3 +589,5 @@ def test_a_second_line_of_headings_starts_a_new_table():
         row("Layers", "12", "3 blocks"), row("Optimizer", "AdamW", "Used in training"),
         row("Learning rate", "1e-4", "5 warm-up epochs"), row("Schedule", "cosine", "to zero")]}  # fmt: skip
     assert pdf_table_pages.stacked(settings) == [settings]
+    blank_stub = {**table, "rows": [table["rows"][0], table["rows"][1], row("", "EF", "nAUC (%) / FH (%)"), *table["rows"][3:]]}
+    assert len(pdf_table_pages.stacked(blank_stub)) == 2

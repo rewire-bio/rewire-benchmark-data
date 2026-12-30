@@ -91,7 +91,9 @@ def stacked(table: dict) -> list[dict]:
 
     def names(r: int) -> bool:
         cells = rows[r]["cells"]
-        return len(cells) >= 2 and named(rows[r]["label"]) and all(named(c) for c in cells)
+        label = rows[r]["label"].strip()
+        stub_ok = not label or named(label)
+        return len(cells) >= 2 and stub_ok and all(named(c) for c in cells)
 
     for r in range(len(rows) - 3, 1, -1):  # the lowest line of headings first
         cells = [c.strip() for c in rows[r]["cells"]]

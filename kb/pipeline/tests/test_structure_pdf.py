@@ -480,3 +480,6 @@ def test_two_tables_stacked_in_one_frame_are_two_tables():
     assert pdf.stacked(
         {"label": "", "header_rows": 1, "rows": [top[0], ["Names", "A", "B"], ["x", "1", "2"], ["y", "3", "4"]]}
     )[0]["rows"][1] == ["Names", "A", "B"]
+    blank_stub = [["", "EF", "nAUC (%) / FH (%)"], *below[1:]]
+    assert len(pdf.stacked({"label": "Table 3", "header_rows": 1, "rows": top + blank_stub})) == 2
+    assert whole(["2024", "A", "B"]) and whole(["One", "x"])
