@@ -55,6 +55,11 @@ on:
         required: false
         type: string
         default: "fastembed:BAAI/bge-small-en-v1.5"
+      count_only:
+        description: "Skip the six per-paper shards and run only the whole-corpus count and passes"
+        required: false
+        type: boolean
+        default: false
   repository_dispatch:
     types: [pipeline-run]
 
@@ -90,6 +95,7 @@ env:
 
 jobs:
   run:
+    if: ${{ !inputs.count_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -222,38 +228,41 @@ jobs:
     needs: run
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - run: uv sync --frozen
+      - name: Install the embedder
+        if: env.PIPELINE_EMBEDDER != ''
+        run: uv pip install fastembed==0.10.0
       - name: Count the names over every stored paper
         run: |
           ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
           # Every version's stored mentions, so the count covers papers of earlier runs too.
           aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
             --endpoint-url "$ENDPOINT" --only-show-errors
-          uv run pipeline reindex mentions --root "$ROOT"
+          uv run --no-sync pipeline reindex mentions --root "$ROOT"
           aws s3 sync "$ROOT/derived/mentions" "s3://$R2_BUCKET/derived/mentions/" --exclude "*" --include "*/_index.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
           # The corpus's index, written the same way from the outputs the jobs stored.
-          version=$(uv run pipeline stages | awk '$1 == "structure" {print $2}')
+          version=$(uv run --no-sync pipeline stages | awk '$1 == "structure" {print $2}')
           aws s3 sync "s3://$R2_BUCKET/derived/structure/$version/" "$ROOT/derived/structure/$version/" \
             --endpoint-url "$ENDPOINT" --only-show-errors
-          uv run pipeline reindex structure --root "$ROOT" | xargs echo "corpus:"
+          uv run --no-sync pipeline reindex structure --root "$ROOT" | xargs echo "corpus:"
           aws s3 sync "$ROOT/derived/structure" "s3://$R2_BUCKET/derived/structure/" --exclude "*" --include "*/_index.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
           # The vectors' index too: each job wrote its own, and the last one stored would list only its papers.
           aws s3 sync "s3://$R2_BUCKET/derived/embeddings/" "$ROOT/derived/embeddings/" --exclude "*.npy" \
             --endpoint-url "$ENDPOINT" --only-show-errors
-          uv run pipeline --passes reindex embed --root "$ROOT" | xargs echo "embeddings:"
+          uv run --no-sync pipeline --passes reindex embed --root "$ROOT" | xargs echo "embeddings:"
           if [ -d "$ROOT/derived/embeddings" ]; then
             aws s3 sync "$ROOT/derived/embeddings" "s3://$R2_BUCKET/derived/embeddings/" --exclude "*" --include "*/_index.jsonl" \
               --endpoint-url "$ENDPOINT" --only-show-errors
           fi
-          uv run pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" | tee "$RUNNER_TEMP/entities.json"
+          uv run --no-sync pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" | tee "$RUNNER_TEMP/entities.json"
           { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           aws s3 sync "$ROOT/derived/entities" "s3://$R2_BUCKET/derived/entities/" --exclude "*" --include "*.json" --include "*.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
@@ -261,8 +270,8 @@ jobs:
         run: |
           ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
           # Each pass is written whole under the hash of its inputs and never changed in place.
-          uv run pipeline corpus names --root "$ROOT" | tee "$RUNNER_TEMP/names.json"
-          uv run pipeline corpus groups --root "$ROOT" | tee "$RUNNER_TEMP/groups.json"
+          uv run --no-sync pipeline corpus names --root "$ROOT" | tee "$RUNNER_TEMP/names.json"
+          uv run --no-sync pipeline corpus groups --root "$ROOT" | tee "$RUNNER_TEMP/groups.json"
           { echo "Name groups (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/groups.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           passes="names groups"
           if [ -n "$PIPELINE_EMBEDDER" ]; then
@@ -271,7 +280,9 @@ jobs:
             passes="names groups same"
           fi
           for pass in $passes; do
-            aws s3 sync "$ROOT/derived/corpus/$pass" "s3://$R2_BUCKET/derived/corpus/$pass/" \
+            aws s3 sync "$ROOT/derived/corpus/$pass/" "s3://$R2_BUCKET/derived/corpus/$pass/" \
+              --exclude 'current.json' --endpoint-url "$ENDPOINT" --only-show-errors
+            aws s3 cp "$ROOT/derived/corpus/$pass/current.json" "s3://$R2_BUCKET/derived/corpus/$pass/current.json" \
               --endpoint-url "$ENDPOINT" --only-show-errors
           done
       - name: Keep the count
