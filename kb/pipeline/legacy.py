@@ -13,11 +13,13 @@ import hashlib
 import importlib
 import importlib.util
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 
 KB = Path(__file__).resolve().parents[1]
 FOLDERS = ("experiments", "gold", "benchmark", "linking", "works", "intake", "compare")
+_LOCK = threading.RLock()
 
 
 def _paths() -> None:
@@ -29,27 +31,29 @@ def _paths() -> None:
 
 def module(name: str) -> ModuleType:
     """A wrapped module by its bare name, e.g. `link_match`, `ledger`, `check_bytes`."""
-    _paths()
-    return importlib.import_module(name)
+    with _LOCK:
+        _paths()
+        return importlib.import_module(name)
 
 
 def file(relative: str, as_name: str) -> ModuleType:
     """A wrapped module by its path under kb/, loaded once under `as_name`."""
-    if as_name in sys.modules:
-        return sys.modules[as_name]
-    path = KB / relative
-    if not path.is_file():
-        raise ModuleNotFoundError(f"kb/{relative} is not in this checkout")
-    _paths()
-    spec = importlib.util.spec_from_file_location(as_name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[as_name] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except BaseException:
-        del sys.modules[as_name]
-        raise
-    return mod
+    with _LOCK:
+        if as_name in sys.modules:
+            return sys.modules[as_name]
+        path = KB / relative
+        if not path.is_file():
+            raise ModuleNotFoundError(f"kb/{relative} is not in this checkout")
+        _paths()
+        spec = importlib.util.spec_from_file_location(as_name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[as_name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            del sys.modules[as_name]
+            raise
+        return mod
 
 
 def exists(relative: str) -> bool:

@@ -103,28 +103,41 @@ def seated(values: list[ExtractedValue], sheets: dict[str, blocks.Sheet]) -> dic
     the values only lack its cell addresses (a second file of the same article). The table is the
     stored one that prints most of the values, at least half of them; a value's cell is the one that
     prints it and whose row and column carry most of its labels, when one cell does so alone."""
+    if not values:
+        return {}
+    wanted = {v.value.strip() for v in values}
     best: dict[str, tuple[str, int, int]] = {}
     for sheet in sheets.values():
         printed: dict[str, list[tuple[int, int]]] = {}
         for r, row in enumerate(sheet.rows):
             for c, cell in enumerate(row):
                 for token in tokens(cell)[:1]:  # the cell's value comes first, its spread after
-                    printed.setdefault(token, []).append((r, c))
+                    if token in wanted:
+                        printed.setdefault(token, []).append((r, c))
+        if not printed:
+            continue
+        row_words: dict[int, set[str]] = {}
+        col_words: dict[int, set[str]] = {}
+
+        def _row(r: int, rows: list[list[str]] = sheet.rows, cache: dict[int, set[str]] = row_words) -> set[str]:
+            if r not in cache:
+                cache[r] = {blocks.squash(x) for x in rows[r]}
+            return cache[r]
+
+        def _col(c: int, rows: list[list[str]] = sheet.rows, cache: dict[int, set[str]] = col_words) -> set[str]:
+            if c not in cache:
+                cache[c] = {blocks.squash(row[c]) for row in rows if c < len(row)}
+            return cache[c]
+
         found: dict[str, tuple[str, int, int]] = {}
         scored: dict[str, list[tuple[int, int, int]]] = {}
         for value in values:
+            hits = printed.get(value.value.strip(), [])
+            if not hits:
+                scored[value.pred_id] = []
+                continue
             labels = {blocks.squash(x) for x in value.labels if x}
-            scored[value.pred_id] = sorted(
-                (
-                    -len(
-                        labels
-                        & {blocks.squash(x) for x in [*sheet.rows[r], *(row[c] for row in sheet.rows if c < len(row))]}
-                    ),
-                    r,
-                    c,
-                )
-                for r, c in printed.get(value.value.strip(), [])
-            )
+            scored[value.pred_id] = sorted((-len(labels & (_row(r) | _col(c))), r, c) for r, c in hits)
         # A cell holds one value. The values surest of their cell choose first, so a number printed
         # in two rows goes to each row's own value and not twice to one row.
         taken: set[tuple[int, int]] = set()
