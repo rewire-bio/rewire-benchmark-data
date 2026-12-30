@@ -197,6 +197,7 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(sources.proceedings({"acl": "D18-1523"})[0]["url"], "https://aclanthology.org/D18-1523.pdf")
         self.assertEqual(sources.proceedings({"doi": "10.1/x"}), [])
         self.assertEqual(resolve.work_id({"acl": "D18-1523", "doi": "10.18653/v1/d18-1523"}), "doi:10.18653/v1/d18-1523")
+        self.assertEqual(resolve.work_id({"acl": "P02-1040"}), "acl:P02-1040")
 
     def test_lookup_ids_fills_the_pmcid(self):
         def gj(url):
