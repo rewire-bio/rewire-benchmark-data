@@ -275,7 +275,7 @@ jobs:
           papers = sys.argv[3].split()
           sel, limit = sys.argv[4], int(sys.argv[5])
           store = Store(root)
-          repo = works_mod.from_repository(Path("data/works"))
+          repo = works_mod.from_repository()
           listed = works_mod.from_index(index, repo)
           chosen = cli.choose(listed, papers, sel == "all", sel == "gold", limit)
           base = root / "derived/structure"
@@ -331,7 +331,7 @@ jobs:
           from kb.pipeline.store import Store
           root, index, limit = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
           store = Store(root)
-          repo = works_mod.from_repository(Path("data/works"))
+          repo = works_mod.from_repository()
           listed = works_mod.from_index(index, repo)
           chosen = cli.choose(listed, [], True, False, limit)
           for w in chosen:
