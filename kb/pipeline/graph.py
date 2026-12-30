@@ -113,10 +113,14 @@ def build(schema: Schema, papers: list[Rows], works: Iterable[dict[str, Any]] = 
         stated = str(len(held.get(made, ())))
         out["entity"].append({"entity_id": made, "kind": kind, "name": entry["name"],
                               "works": str(len(entry["papers"])), "statements": stated})  # fmt: skip
+    things = {e["entity_id"] for e in out["entity"]}
     for group in same:
+        target = entity_id(group["kind"], group["names"][0])
+        if target not in things:
+            continue
         for name in group["names"][1:]:
             out["mapping"].append({"subject": entity_id(group["kind"], name), "predicate": SAME,
-                                   "object": entity_id(group["kind"], group["names"][0]),
+                                   "object": target,
                                    "method": "joining session", "reason": group.get("why", "")})  # fmt: skip
     return out
 
@@ -143,13 +147,14 @@ def loose(tables: Tables) -> list[str]:
     return out
 
 
-def write(tables: Tables, folder: Path) -> dict[str, int]:
+def write(tables: Tables, folder: Path, schema: Schema | None = None) -> dict[str, int]:
     """One Parquet file for each table under `folder`, every column text. Returns the rows of each."""
     from kb.pipeline.tables import write_parquet
 
+    known = columns(schema) if schema is not None else FIXED
     folder.mkdir(parents=True, exist_ok=True)
     for name, rows in tables.items():
-        names = FIXED.get(name) or tuple(dict.fromkeys(c for row in rows for c in row)) or ("statement_id",)
+        names = known.get(name) or tuple(dict.fromkeys(c for row in rows for c in row)) or ("statement_id",)
         write_parquet(folder / f"{name}.parquet", names, [{c: row.get(c, "") for c in names} for row in rows])
     return {name: len(rows) for name, rows in tables.items()}
 

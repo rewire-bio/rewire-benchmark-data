@@ -112,7 +112,7 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path, monkey
     told = curate.graphed(out, schema_mod.load(schema_file)[0], rows, [])
     assert "1 ids in the graph point at no row (the first of them):\n\n- evidence: statement st:none\n" in told
     assert "- st:1, value: None\n" in told
-    monkeypatch.setattr(graph, "write", lambda tables, folder: 1 / 0)
+    monkeypatch.setattr(graph, "write", lambda tables, folder, schema=None: 1 / 0)
     assert curate.graphed(out, schema_mod.load(schema_file)[0], rows, []) == (
         "\nThe knowledge graph was not written (ZeroDivisionError: division by zero).\n"
     )
@@ -136,11 +136,26 @@ def test_a_list_of_papers_becomes_a_database_and_a_report(tmp_path: Path, monkey
     assert "- PMC9: not collected (error). OSError: no network" in report
     # a second run fetches nothing that was fetched before, and asks again for what was not found
     asked: list[str] = []
+    seen_readers: list[str | None] = []
     assert "PIPELINE_TABLE_READER" not in curate.os.environ  # no reader that can read a page was named
     monkeypatch.setenv("PIPELINE_ROWS", "subscription:some-model")
-    curate.curate(papers, schema_file, out, run, archive=lambda r, f: asked.append(r) or fetched(r, f))
+
+    def run_capture(args: list[str]) -> None:
+        seen_readers.append(curate.os.environ.get("PIPELINE_TABLE_READER"))
+        run(args)
+
+    curate.curate(papers, schema_file, out, run_capture, archive=lambda r, f: asked.append(r) or fetched(r, f))
     assert asked == ["PMC7", "PMC9"]
-    assert curate.os.environ.pop("PIPELINE_TABLE_READER") == "subscription:some-model"  # a PDF's tables are read
+    assert seen_readers == ["subscription:some-model"]
+    assert "PIPELINE_TABLE_READER" not in curate.os.environ  # restored in finally
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "subscription:pinned")
+    curate.curate(papers, schema_file, out, run_capture, archive=lambda r, f: asked.append(r) or fetched(r, f))
+    assert seen_readers[-1] == "subscription:pinned"
+    assert curate.os.environ["PIPELINE_TABLE_READER"] == "subscription:pinned"
+    assert curate.table_reader_model("openrouter:deepseek/deepseek-v4.1-flash") == "deepseek/deepseek-v4.1-flash"
+    assert curate.table_reader_model("anthropic:claude-sonnet-5-5") == "anthropic/claude-sonnet-5.5"
+    assert curate.table_reader_model("anthropic:unknown-model") == "anthropic/unknown-model"
+    assert curate.table_reader_model("subscription:some-model") == "subscription:some-model"
 
 
 def test_supplements_the_pipeline_reads_are_handed_on_when_asked(tmp_path: Path) -> None:
@@ -368,9 +383,18 @@ def test_a_run_given_no_schema_proposes_one_keeps_it_and_fills_it(tmp_path: Path
     )
     assert asked == [(["A paper"], "scores", 2.0)]
     assert ["--to" in r for r in runs] == [True, False] and str(out / "schema.json") in runs[1]
+    assert runs[0][runs[0].index("--cap-usd") + 1] == "0"
     # the file is there now, perhaps edited: a second run fills it and proposes nothing
     curate.curate(papers, None, out, run, archive=fetched, propose=lambda *a: 1 / 0)
     assert len(runs) == 3 and "--to" not in runs[2]
+    runs_cap: list[list[str]] = []
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "deepseek/deepseek-v4.1-flash")
+    curate.curate(
+        papers, None, tmp_path / "with_reader", lambda args: runs_cap.append(args) or run(args),
+        archive=fetched, wanted="scores", propose=proposer, cap_usd=3.0,
+    )  # fmt: skip
+    assert runs_cap[0][runs_cap[0].index("--cap-usd") + 1] == "3.0"
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     # no table in any paper, or no reader: nothing to propose
     for n, proposer in enumerate([lambda *a: None, None]):
         other = tmp_path / f"none{n}"

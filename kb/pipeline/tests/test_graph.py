@@ -90,5 +90,12 @@ def test_rule_every_address_of_the_evidence_is_read_from_the_archived_file(tmp_p
     held = graph.write(made, tmp_path / "graph")
     assert held == {"work": 2, "entity": 3, "evidence": 10, "mapping": 0, "statement_score": 4, "statement_tool": 0}
     assert sorted(p.name for p in (tmp_path / "graph").iterdir()) == sorted(f"{name}.parquet" for name in held)
-    empty = graph.write(graph.build(schema, []), tmp_path / "none")
+    empty = graph.write(graph.build(schema, []), tmp_path / "none", schema)
     assert set(empty.values()) == {0} and (tmp_path / "none" / "statement_score.parquet").is_file()
+    import duckdb
+
+    path = tmp_path / "none" / "statement_score.parquet"
+    cols = tuple(r[0] for r in duckdb.connect().execute(f"DESCRIBE SELECT * FROM '{path}'").fetchall())
+    assert cols == graph.columns(schema)["statement_score"]
+    unreferenced = [{"kind": "tool", "names": ["Ghost", "G"], "why": "absent"}]
+    assert graph.build(schema, papers, (), unreferenced)["mapping"] == []

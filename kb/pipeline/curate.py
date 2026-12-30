@@ -244,6 +244,19 @@ def same_names(
     return groups
 
 
+def table_reader_model(spec: str) -> str:
+    """Translate PIPELINE_ROWS provider format into a table_reader model id."""
+    if spec.startswith("openrouter:"):
+        return spec.removeprefix("openrouter:")
+    if spec.startswith("anthropic:"):
+        rest = spec.removeprefix("anthropic:")
+        for candidate in (f"anthropic/{rest}", f"anthropic/{rest.replace('-5-5', '-5.5')}"):
+            if candidate in table_reader.PRICES:
+                return candidate
+        return f"anthropic/{rest}"
+    return spec
+
+
 def proposed(
     out: Path, collected: list[dict[str, Any]], run: Run, wanted: str, propose: Propose, cap_usd: float
 ) -> Path:
@@ -255,8 +268,9 @@ def proposed(
     from kb.pipeline.contracts import Structured
     from kb.pipeline.store import Store
 
+    struct_cap = str(cap_usd) if table_reader.priced(os.environ.get("PIPELINE_TABLE_READER", "")) else "0"
     run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(out / "root"),
-         "--all", "--to", "structure", "--cap-usd", "0"])  # fmt: skip
+         "--all", "--to", "structure", "--cap-usd", struct_cap])  # fmt: skip
     stored = Store(out / "root")
     papers = []
     for paper in collected:
@@ -283,7 +297,7 @@ def graphed(out: Path, schema: schema_mod.Schema, rows: list[Rows], groups: list
 
     try:
         tables = graph.build(schema, rows, works, groups)
-        held = graph.write(tables, out / "graph")
+        held = graph.write(tables, out / "graph", schema)
         loose, checked = graph.loose(tables), graph.check(tables, original)
     except Exception as error:  # the database is written: a graph that fails must not cost the report
         return f"\nThe knowledge graph was not written ({type(error).__name__}: {error}).\n"
@@ -312,9 +326,28 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
-    reader = os.environ.get("PIPELINE_ROWS", "")
-    if table_reader.priced(reader):  # a PDF's tables are read by the reader of tables, or a PDF gives none
-        os.environ.setdefault("PIPELINE_TABLE_READER", reader)
+    prior_reader = os.environ.get("PIPELINE_TABLE_READER")
+    translated = table_reader_model(os.environ.get("PIPELINE_ROWS", ""))
+    if prior_reader is None and table_reader.priced(translated):
+        # a PDF's tables are read by the reader of tables, or a PDF gives none
+        os.environ["PIPELINE_TABLE_READER"] = translated
+    try:
+        return _curate_inner(
+            papers, schema_file, out, run, archive, cap_usd, workers, wanted,
+            propose, same, supplements, supplement_rows, figures, knowledge, index,
+        )  # fmt: skip
+    finally:
+        if prior_reader is None:
+            os.environ.pop("PIPELINE_TABLE_READER", None)
+        else:
+            os.environ["PIPELINE_TABLE_READER"] = prior_reader
+
+
+def _curate_inner(
+    papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive,
+    cap_usd: float, workers: int, wanted: str, propose: Propose, same: Same,
+    supplements: bool, supplement_rows: int, figures: bool, knowledge: str, index: Path | None,
+) -> dict[str, Any]:  # fmt: skip
     collected = collect(requests(papers), out, archive, supplements)
     root = out / "root"
     if schema_file is None:
