@@ -1592,5 +1592,10 @@ def test_the_latest_version_an_address_names_is_the_default_ahead_of_the_file_he
     assert named("https://www.biorxiv.org/content/10.64898/2026.10.02.756289v2.full.pdf") == 2
     assert named("https://www.medrxiv.org/content/10.1101/2024.01.02.24300001v3") == 3
     assert named("https://arxiv.org/pdf/2406.10391V2.pdf") == 2
+    assert named("https://arxiv.org/html/2408.10609v4/") == 4
     assert named("https://www.biorxiv.org/content/early/2017/09/25/192872.source.xml") is None
     assert named("https://publisher.org/review2.pdf") is None and named(None) is None
+    # a non-preprint mirror without a version is not promoted past a versioned preprint fetched earlier
+    mirror = [at(v1, "article-pdf", "https://arxiv.org/pdf/2406.10391v1", "2026-12-10"),
+              at(pub, "article-pdf", "https://europepmc.org/articles/PMC1/pdf", "2026-12-25")]  # fmt: skip
+    assert default(migrate.one_default({"work_id": "w", "files": mirror}, None), "article-pdf") == [v1]

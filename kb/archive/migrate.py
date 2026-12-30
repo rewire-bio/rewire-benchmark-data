@@ -257,9 +257,10 @@ def held_since(inventory: dict | None) -> dict[str, int]:
 
 # The version of the paper an address names: v2 at the end of an arXiv id, or of a bioRxiv or medRxiv DOI.
 VERSION_NAMED = re.compile(
-    r"arxiv\.org/(?:abs|pdf|html)/[^?#]*?\d[vV](\d+)(?:\.pdf)?(?:[?#]|$)"
+    r"arxiv\.org/(?:abs|pdf|html)/[^?#]*?\d[vV](\d+)(?:\.pdf)?/?(?:[?#]|$)"
     r"|(?:bio|med)rxiv\.org/[^?#]*?10\.\d{4,9}/[^/?#]*?\d[vV](\d+)(?:[./?#]|$)"
 )
+PREPRINT_HOSTS = frozenset({"arxiv.org", "biorxiv.org", "medrxiv.org"})
 
 
 def version_named(origin: str | None) -> int | None:
@@ -269,8 +270,8 @@ def version_named(origin: str | None) -> int | None:
 
 def versions_apart(files: list[dict]) -> dict[str, float]:
     """sha256 -> how late a version of the paper each file of one role is, where any address names
-    one. A file whose address names none is older than every version fetched after it, and just
-    later than the latest version fetched before it or with it."""
+    one. A preprint file whose address names none is older than every version fetched after it, and
+    just later than the latest version fetched before it or with it; non-preprint hosts get 0."""
     named = {f["sha256"]: version_named(f.get("origin")) for f in files}
     if not any(named.values()):
         return {}
@@ -278,8 +279,16 @@ def versions_apart(files: list[dict]) -> dict[str, float]:
     for f in files:
         n, at = named[f["sha256"]], f.get("first_seen_at") or ""
         if n is None:
-            before = [named[g["sha256"]] for g in files if named[g["sha256"]] and at and (g.get("first_seen_at") or "9") <= at]
-            n = max(before) + 0.5 if before else 0
+            host = (urlsplit(f.get("origin") or "").hostname or "").removeprefix("www.")
+            if host in PREPRINT_HOSTS:
+                before = [
+                    named[g["sha256"]]
+                    for g in files
+                    if named[g["sha256"]] and at and (g.get("first_seen_at") or "9") <= at
+                ]
+                n = max(before) + 0.5 if before else 0
+            else:
+                n = 0
         out[f["sha256"]] = n
     return out
 
