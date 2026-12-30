@@ -254,6 +254,8 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
         {"pred_id": "y", "value": "0.8", "labels": ["ToolA"], **loose},
     ])  # fmt: skip
     assert readings.seated(pair.records, {"s": blocks.Sheet("s", "s", "", "", both)}) == {"y": ("s", 3, 1)}
+    assert readings.seated([], {"s": blocks.Sheet("s", "s", "", "", both)}) == {}
+    assert readings.seated(pair.records, {"s": blocks.Sheet("s", "s", "", "", [["a", "b"]])}) == {}
     # a number printed in two rows: the value that names its row takes it, and the other row is the other value's
     twice = [["caller", "F1"], ["HS", "0.9"], ["HS (base)", "0.9"]]
     rows = Extraction(work_id="w", extractor_version="v", records=[
