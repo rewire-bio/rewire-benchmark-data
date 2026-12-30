@@ -591,3 +591,7 @@ def test_a_second_line_of_headings_starts_a_new_table():
     assert pdf_table_pages.stacked(settings) == [settings]
     blank_stub = {**table, "rows": [table["rows"][0], table["rows"][1], row("", "EF", "nAUC (%) / FH (%)"), *table["rows"][3:]]}
     assert len(pdf_table_pages.stacked(blank_stub)) == 2
+    # a repeated word and repeated header inside 5-row tables hit the loop's continue lines
+    for mid in (row("Large", "n.a.", "n.a."), row("Again", "EF (SFT)", "Other")):
+        five = {**table, "rows": [table["rows"][0], table["rows"][1], mid, table["rows"][3], table["rows"][4]]}
+        assert pdf_table_pages.stacked(five) == [five]

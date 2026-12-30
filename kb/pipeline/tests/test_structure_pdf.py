@@ -487,3 +487,8 @@ def test_two_tables_stacked_in_one_frame_are_two_tables():
         "One",
         "x",
     ]
+    # a repeated heading inside a 6-row table hits the heading-repeat continue line
+    repeat_in_six = [*top, ["Again", "EF (SFT)", "Other"], top[1], top[2]]
+    assert pdf.stacked({"label": "", "header_rows": 1, "rows": repeat_in_six}) == [
+        {"label": "", "header_rows": 1, "rows": repeat_in_six}
+    ]
