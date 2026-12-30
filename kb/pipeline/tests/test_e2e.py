@@ -205,7 +205,7 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
     named_parent = [new_system("c-new", "m-made", name="split 4"), new_system("m-made", name="Own Net")]
     assert trace(batch("c-new", named_parent), truths=truths)["linked"] == 1
     unnamed = {"a": {**truths["a"], "system": "m-unknown"}}
-    assert trace(batch("c-new", [new_system("c-new", name="anything")]), truths=unnamed)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", name="anything")]), truths=unnamed)["linked"] == 0
     no_system = RecordBatch(work_id="w", records=[{**BATCH.records[0].model_dump(), "links": []}, BATCH.records[2]])
     assert trace(no_system, truths=truths)["recorded"] == 1 and trace(no_system, truths=truths)["linked"] == 0
 
@@ -307,8 +307,9 @@ def test_a_measurement_printed_in_a_figure_and_a_table_is_counted_once(monkeypat
         return e2e.trace_paper(make_work(), EXTRACTION, BATCH, rows, items(), FakeStore(), ready, {}, truths)
 
     once = counts(gold)
-    assert once["printed_twice"] == 1 and once["cells"] == 2 and once["all_cells"] == 3
+    assert once["printed_twice"] == 1 and once["cells"] == 2 and once["all_cells"] == 4
     assert once["extracted"] == 2 and once["ready"] == 1  # the copy that got furthest is the one kept
+    assert once["all_extracted"] == 2  # pre-twin extraction recall keeps missed copies visible
     # two tables that print it are two measurements, and a cell with no system printed is no twin
     assert counts([gold[0], {**twin, "kind": "markup_table"}, *GOLD[1:]])["printed_twice"] == 0
     assert counts([gold[0], {**twin, "kind": None, "locator": {"kind": "figure"}}, *GOLD[1:]])["printed_twice"] == 1
@@ -335,10 +336,10 @@ def test_the_measure_the_gold_prints_counts_and_a_result_not_compared_by_design_
     assert metric(GOLD) == 0 and metric(printed) == 0  # no measure printed; no vocabulary to read it with
     assert metric(printed, vocabulary) == 1 and metric(named) == 1
     assert metric([{**GOLD[0], "semantic": {"metric_printed": "F1"}}, *GOLD[1:]], vocabulary) == 0
-    # a result right up to the last step and lacking nothing is not compared by design
+    # a result right up to the last step and lacking nothing is noted as set_aside without shrinking the denominator
     aside = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
-    assert (aside["set_aside"], aside["cells"], aside["metric"], aside["ready"]) == (1, 1, 0, 0)
-    assert "ready" not in aside["losses"]
+    assert (aside["set_aside"], aside["cells"], aside["metric"], aside["ready"]) == (1, 2, 1, 0)
+    assert "ready" in aside["losses"]
     monkeypatch.setenv("PIPELINE_SCORE_STORE_MEASURE", "1")
     assert metric(printed, vocabulary) == 0
     before = trace(ok=lambda view, results: {"ready": 0, "lacking": {"unit": 0}})
@@ -351,6 +352,7 @@ def test_the_measures_a_printed_name_holds_are_read_with_the_vocabulary():
     assert e2e.measures(vocab, "accurracy") == {"accuracy"}  # the sheet's own misspelling
     assert e2e.measures(vocab, "Accuracy at | 50% Pairs") == {"accuracy"}
     assert "pearson-correlation" in e2e.measures(vocab, "Pearson Correlations of tumor-only vs tumor-normal estimates")
+    assert e2e.measures(vocab, "Precision and Recall") == set()  # ambiguous multi-metric phrase does not match either
     assert e2e.measures(vocab, "F1 scores") == {"f1-score"} and e2e.measures(vocab, "L2 AUROC") == {"auroc"}
     assert e2e.measures(vocab, "unreported") == set() and e2e.measures(vocab, "Epitope Recovery Records (%)") == set()
 

@@ -43,6 +43,23 @@ DIRECTIONS = (
     "PIPELINE_DIRECTIONS"  # set to 0: the paper is not asked which way is better where the concept does not say
 )
 DATA_RECORDS = "PIPELINE_DATA_RECORDS"  # set to 1: the data the cast lists becomes dataset and benchmark records
+RECORDS_MODELS = "PIPELINE_RECORDS_MODELS"  # set to off: run records stage 100% deterministically (no LLM calls)
+RECORDS_MODEL = "PIPELINE_RECORDS_MODEL"  # optional model override for systems, results gate, and directions
+
+
+def records_models_on(environ: dict[str, str] | None = None) -> bool:
+    """Whether the records stage may invoke its one-call LLM helpers (results gate, systems judge,
+    metric naming, directions). PIPELINE_RECORDS_MODELS=off runs deterministically."""
+    return ((os.environ if environ is None else environ).get(RECORDS_MODELS) or "on").strip().lower() not in (
+        "0",
+        "off",
+        "false",
+    )
+
+
+def records_model(environ: dict[str, str] | None = None) -> str | None:
+    name = ((os.environ if environ is None else environ).get(RECORDS_MODEL) or "").strip()
+    return name or None
 
 
 def data_named(environ: dict[str, str] | None = None) -> bool:
@@ -345,9 +362,18 @@ class RecordsStage(Stage):
     def settings(self) -> dict[str, Any]:
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
+        models_on = records_models_on()
+        rm = records_model()
+        mm = (os.environ.get("PIPELINE_METRIC_MODEL") or "").strip() or None
         gate = {**({} if gated() else {"results_gate": "off"}), **reader(), **cast_setting()}
         gate = {**gate, **({"data_records": "on"} if data_named() else {})}
         gate = {**gate, **({"directions": "on"} if directed() else {})}
+        if not models_on:
+            gate["records_models"] = "off"
+        if rm:
+            gate["records_model"] = rm
+        if mm:
+            gate["metric_model"] = mm
         if not agent:
             return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
@@ -437,9 +463,14 @@ class RecordsStage(Stage):
         )
         # with the agent, the writer's own calls are a few one-line questions; the agent's go through `take`
         session = make(ctx.budget.allow(WRITER_USD) if step.chosen() else ctx.budget.left)
-        judge = ctx.settings.get("systems", legacy.module("systems").judge)
+        models_on = records_models_on()
+        rm = records_model()
+        judge = ctx.settings.get("systems")
+        if judge is None and models_on:
+            sys_judge = legacy.module("systems").judge
+            judge = (lambda candidates, paper, sess: sys_judge(candidates, paper, sess, rm)) if rm else sys_judge
         name = ctx.settings.get("metrics")
-        if name is None and legacy.exists(METRICS):
+        if name is None and models_on and legacy.exists(METRICS):
             name = legacy.module("link_metric").decide
         metrics = (lambda headings: name(headings, "model", vocab, session, {source_id: title})) if name else None
         agent = step.chosen()
@@ -464,11 +495,14 @@ class RecordsStage(Stage):
         doc = extraction.model_dump()
         left_out: list[dict[str, Any]] = not_results
         try:
-            if gated():
+            if models_on and gated():
                 gate = legacy.file("intake/results.py", "kb_intake_results")
                 # a table that was read as a whole has had this question answered, block by block
                 asked = [r for r in doc["records"] if not r.get("reading")]
-                held = ctx.settings.get("results", gate.judge)(asked, title, session)
+                res_judge = ctx.settings.get("results")
+                if res_judge is None:
+                    res_judge = (lambda p, t, s: gate.judge(p, t, s, rm)) if rm else gate.judge
+                held = res_judge(asked, title, session)
                 left_out = left_out + [
                     {"pred_id": r["pred_id"], "fate": "not_a_result", "holds": held[gate.group_of(r)]}
                     for r in asked
@@ -485,13 +519,15 @@ class RecordsStage(Stage):
                 None,
                 decide=legacy.module("link_match").decisions,
                 reuse=ctx.settings.get("reuse_evaluations"),
-                systems=lambda candidates, paper: judge(candidates, paper, session),
+                systems=(lambda candidates, paper: judge(candidates, paper, session)) if judge else None,
                 metrics=metrics,
                 **({"data": named.of} if named else {}),
             )
-            if directed():
+            if models_on and directed():
                 # a proportion or a ratio has no direction of its own: the paper's is asked for
-                ask = ctx.settings.get("directions", directions.asked)
+                ask = ctx.settings.get("directions")
+                if ask is None:
+                    ask = (lambda r, e, t, s: directions.asked(r, e, t, s, rm)) if rm else directions.asked
                 out["records"], gained = ask(out["records"], doc["records"], title, session)
                 out["counts"] = {**out["counts"], **({"direction_from_paper": gained} if gained else {})}
         except (llm.BudgetExceeded, harness.BudgetExceeded) as stop:

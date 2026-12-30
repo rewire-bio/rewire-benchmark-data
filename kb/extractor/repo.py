@@ -112,7 +112,11 @@ def as_csv(rows: list[list[str]]) -> bytes:
 
 
 def cells(raw: bytes, tab: bool) -> int:
-    rows = list(csv.reader(io.StringIO(raw.decode("utf-8", "replace")), delimiter="\t" if tab else ","))
+    text = raw.decode("utf-8", "replace").replace("\x00", "")
+    try:
+        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter="\t" if tab else ","))
+    except csv.Error:
+        return MAX_CELLS + 1
     return sum(len(r) for r in rows)
 
 

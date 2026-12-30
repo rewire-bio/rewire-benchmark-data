@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import sys
 from collections import defaultdict
@@ -161,7 +162,13 @@ def paper_labels(headings: list[dict]) -> list[str]:
     return sorted(counts, key=lambda label: (-counts[label], label))[:MAX_LABELS]
 
 
-def name_labels(title: str, headings: list[dict], vocab: Any, session: Any) -> dict[str, str | None] | None:
+def chosen_model() -> str:
+    return (os.environ.get("PIPELINE_METRIC_MODEL") or "").strip() or MODEL
+
+
+def name_labels(
+    title: str, headings: list[dict], vocab: Any, session: Any, model_name: str | None = None
+) -> dict[str, str | None] | None:
     """Ask the model which labels of one paper name a metric: {label: concept, or None where no
     concept fits}. None when an answer was cut off or refused, so the paper is left undecided."""
     import link_model
@@ -183,7 +190,7 @@ def name_labels(title: str, headings: list[dict], vocab: Any, session: Any) -> d
         text = "\n".join([f"Paper: {title}", *(f"Caption: {c[:400]}" for c in captions), "", *context, "Labels:",
                           *(f"{n}. {label}" for n, label in enumerate(batch, 1))])
         answer = link_model.ask_patiently(session, system, [{"type": "text", "text": text}], schema=SCHEMA,
-                                          max_tokens=MAX_TOKENS, model=MODEL)
+                                          max_tokens=MAX_TOKENS, model=model_name or chosen_model())
         if answer["data"] is None:
             print(f"lost answer ({answer['stop_reason']}): {title[:70]}")
             return None

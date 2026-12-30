@@ -168,10 +168,26 @@ def test_adapt_pipeline(tmp_path, capsys):
     assert "1 papers written" in capsys.readouterr().out
     rows = [json.loads(line) for line in (tmp_path / "pred/metalead/p1.jsonl").read_text().splitlines()]
     assert [r["stage"] for r in rows] == ["written", "extracted", "written"] and rows[1]["fate"] == "not_a_result"
-    assert rows[0]["fields"]["metric"] == "f1 ; micro ; F1 ; BERT ; F1" and "CoNLL 2003" in rows[0]["fields"]["test_dataset"]
-    assert rows[0]["raw"] == "F1 ; F1 ; " and rows[2]["fields"]["metric"] == " ;  ;  ; "
+    assert rows[0]["fields"]["metric"] == "f1 ; micro ; F1" and "CoNLL 2003" in rows[0]["fields"]["test_dataset"]
+    assert rows[0]["raw"] == "F1 ; F1 ; " and rows[2]["fields"]["metric"] == ""
     assert adapt_pipeline.rows(str(root), "metalead", "p2") is None
 
 
 def test_gwas_p_value_printed_as_zero_is_skipped():
     assert gwas.pvalues("0.000 and 0.002") == [(2.0, -3)]
+
+
+def test_strict_outside_matchers():
+    # Enzyme WT target rejects explicit mutation strings.
+    assert enzyme.named("variant", "WT", "wild-type") is True
+    assert enzyme.named("variant", "WT", "D154N") is False
+    # MetaLead rejects bare single letters, non-4 BLEU, missing acc, and accidental short-dataset substrings.
+    assert metalead.named("Metric", "unused", "x") is False
+    assert metalead.metric_named("Precision", "p = 0.01") is False
+    assert metalead.metric_named("Recall", "r = 0.8") is False
+    assert metalead.metric_named("F1", "f = 3") is False
+    assert metalead.metric_named("BLEU-4", "BLEU-2") is False
+    assert metalead.metric_named("Sent-Accuracy", "sentence length") is False
+    assert metalead.metric_named("Sent-Accuracy", "sentence accuracy") is True
+    assert metalead.dataset_named("MR", "amr corpus") is False
+    assert metalead.dataset_named("MR", "MR test") is True

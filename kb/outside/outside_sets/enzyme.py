@@ -56,7 +56,7 @@ def named(check, gold_name, text):
     body = compact(text)
     if check == "variant":
         if compact(gold_name) in ("wt", "wildtype", "na", ""):
-            return True
+            return not bool(re.search(r"\b[A-Z]\d{2,4}[A-Z*]\b", str(text)))
         return all(compact(p) in body for p in re.split(r"[/,+ ]+", gold_name) if compact(p))
     parts = [gold_name, *re.split(r"[,(]", gold_name)]
     return any(len(compact(p)) > 1 and compact(p) in body for p in parts)

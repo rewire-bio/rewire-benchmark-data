@@ -171,3 +171,10 @@ def test_side_by_side_table_labels_each_half_from_its_own_label_column(tmp_path)
     assert cells[("article.xml", "s1", (1, 4))]["row_labels"] == ["0.5–1"]
     assert cells[("article.xml", "s1", (3, 5))]["row_labels"] == [">10"]
     assert cells[("article.xml", "s1", (3, 5))]["column_headers"] == ["Precision B (%)"]
+
+
+def test_delimited_tables_skips_malformed_csv(tmp_path):
+    p = tmp_path / "bad.csv"
+    p.write_bytes(b"a\n" + b"x" * 200_000)
+    _, cells, _ = next(grid.delimited_tables(p, "bad.csv", ","))
+    assert cells == []

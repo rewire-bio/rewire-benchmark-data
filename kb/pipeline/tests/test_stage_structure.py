@@ -246,3 +246,38 @@ def test_an_address_into_a_withdrawn_zip_leads_to_the_member_file(ctx, monkeypat
     # an address that names no withdrawn file, or a member the map does not hold, is left as it is
     assert read.current(new, moved) == new
     assert read.current(old.model_copy(update={"member": "other.tsv"}), moved).file == sha(bundle)
+
+
+def test_structure_docling_and_reader_failures(ctx, monkeypatch, tmp_path):
+    from kb.pipeline.agent import table_reader
+
+    paper, held = work(("article-pdf", PDF))
+    ctx.settings["read_object"] = held.get
+    # Docling path selected via PIPELINE_TABLE_READER=docling
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "docling")
+    ctx.settings["table_reader"] = lambda cap: lambda data, num, lines: []
+    out = structure.StructureStage().run(paper, {}, ctx)
+    assert out.table_reader == "docling"
+
+    # no answer count stops the stage instead of saving a poisoned ok envelope
+    class FailingReader:
+        spent = 0.0
+
+        def __init__(self):
+            self.counts = {"no answer": 1}
+
+        def __call__(self, data, num, lines):
+            return None
+
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "openai/gpt-5.6-luna")
+    ctx.settings["table_reader"] = lambda cap: FailingReader()
+    with pytest.raises(Stop, match="no answer"):
+        structure.StructureStage().run(paper, {}, ctx)
+
+    # out_of_credit inside table_reader.Reader.ask raises Stop immediately
+    def broke_post(payload):
+        raise RuntimeError("HTTP Error 402: Payment Required")
+
+    reader = table_reader.Reader(tmp_path, 1.0, "deepseek/deepseek-v4.1-flash", post=broke_post)
+    with pytest.raises(Stop, match="no credit left"):
+        reader.ask("image/png", b"x", "t", "n")

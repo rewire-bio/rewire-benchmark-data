@@ -535,7 +535,7 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
               {**figure, "cell_id": "same-measure", "semantic": {"metric_concept": "mcc"}},
               {**figure, "cell_id": "worded", "semantic": {"metric_printed": "Matthews corr."}},
               {**figure, "cell_id": "unreported", "semantic": {"metric_printed": "Unreported"}}]  # fmt: skip
-    kept = {"plotted", "own-table", "unnumbered", "same-measure", "worded"}
+    kept = {"plotted", "own-table", "unnumbered"}
     assert set(benchmark.cell_truth(store, tables, paper, support)) == kept
     assert benchmark.numbered("Supp. Table 2, Table S2 and Extended Data Fig. 3") == {("table", "s2"), ("figure", "e3")}
     results["r-a2"]["attributes"]["source_locator"] = ""

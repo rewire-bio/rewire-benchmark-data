@@ -98,3 +98,8 @@ def test_files_come_from_the_pinned_commit():
     assert got[0]["bytes"] == b"Model,AUROC,F1\nOurs,0.91,0.80\nBaseline,0.85,a | b\n"
     assert got[0]["origin"] == f"{raw}/README.md" and got[2]["bytes"].startswith(b"model,auroc")
     assert all(url.startswith(raw) for url in asked)
+
+
+def test_cells_handles_malformed_csv_without_crashing():
+    assert repo.cells(b"a\n" + b"x" * 200_000, False) > repo.MAX_CELLS
+    assert repo.cells(b"a,b\n1,line\rbreak\n", False) == 5

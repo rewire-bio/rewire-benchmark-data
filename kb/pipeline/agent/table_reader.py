@@ -199,10 +199,14 @@ class Reader:
                 usage.get("prompt_tokens", 0) * price_in + usage.get("completion_tokens", 0) * price_out
             ) / 1_000_000
             tables = parse(reply["choices"][0]["message"]["content"] or "")
-        except Exception:
+        except Exception as error:
+            from kb.pipeline.stage import Stop, out_of_credit
+
             with self.lock:
                 self.spent += cost - worst
                 self.counts["no answer"] += 1
+            if out_of_credit(error):
+                raise Stop(f"the API account has no credit left: {error}") from error
             return None
         with self.lock:
             self.spent += cost - worst

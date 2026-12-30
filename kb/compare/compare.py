@@ -202,9 +202,7 @@ def ready(store: Store, results: list[dict] | None = None) -> dict:
     for r in store.results if results is None else results:
         n += 1
         a = r.get("attributes") or {}
-        if a.get("metric") in BY_DESIGN and a.get("metric_direction") not in ("higher", "lower"):
-            apart += 1
-            continue
+        by_design = a.get("metric") in BY_DESIGN and a.get("metric_direction") not in ("higher", "lower")
         evaluation = store.records.get(evaluation_of(r) or "")
         system = store.system(store.link(evaluation, "system")) if evaluation else None
         checks = {
@@ -216,8 +214,11 @@ def ready(store: Store, results: list[dict] | None = None) -> dict:
             "data": bool(evaluation and store.link(evaluation, "data")),
             "origin": bool(evaluation and (evaluation.get("attributes") or {}).get("origin") not in (None, "unreported")),
         }
-        missing = [f for f in READY_FIELDS if not checks[f]]
+        missing = [f for f in READY_FIELDS if not checks[f] and not (by_design and f == "direction")]
         lacks.update(missing)
+        if by_design:
+            apart += 1
+            continue
         usable += not missing
     comparable = n - apart
     return {"results": n, "comparable": comparable, "not_comparable": apart, "ready": usable,

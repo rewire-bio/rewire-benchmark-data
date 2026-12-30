@@ -417,7 +417,9 @@ class Runner:
             if self.provider == "anthropic" or self.provider in FREE
             else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
-        if self.purse is not None:
+        if self.provider in FREE:
+            left = 0.0
+        elif self.purse is not None:
             # the run's one budget, shared with every other paper's calls
             left = self.purse.take(worst)
             if left is None:
@@ -429,7 +431,7 @@ class Runner:
                 # A task that fits only once the sessions running now have finished waits for them:
                 # their worst case is nearly always far more than they spend. It stops when it cannot
                 # fit alone.
-                while self.provider not in FREE and self.spent + self.reserved + worst >= self.cap_usd:
+                while self.spent + self.reserved + worst >= self.cap_usd:
                     if not self.reserved:
                         raise BudgetExceeded(
                             f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
@@ -443,7 +445,9 @@ class Runner:
             record = self.driven(task, left, query)
             cost = record["cost_usd"]
         finally:
-            if self.purse is not None:
+            if self.provider in FREE:
+                pass
+            elif self.purse is not None:
                 self.purse.settle(worst, cost)
                 with self.lock:
                     self.settled += cost
@@ -458,6 +462,11 @@ class Runner:
                 self.counts["failed"] += 1
             else:
                 self.counts["paid"] += 1
+        if record["is_error"]:
+            from kb.pipeline.stage import Stop, out_of_credit
+
+            if out_of_credit(RuntimeError(f"{record['stop']} {record['said']}")):
+                raise Stop(f"the API account has no credit left: {record['said'] or record['stop']}")
         if not record["answers"] and not (task.empty_ok and not record["is_error"]):
             print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
             # Not stored, so a later run asks again: except a run that used every turn it has. Asked

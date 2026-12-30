@@ -104,6 +104,32 @@ on:
         type: choice
         options: [workspace, store]
         default: workspace
+      extract_model:
+        description: "Optional override for extract stage model (e.g. deepseek/deepseek-v4.1-flash)"
+        required: false
+        type: string
+        default: ""
+      records_model:
+        description: "Optional override for records stage helper model (systems, results gate, directions)"
+        required: false
+        type: string
+        default: ""
+      metric_model:
+        description: "Optional override for link_metric one-call model"
+        required: false
+        type: string
+        default: ""
+      records_models:
+        description: "on (default) or off (run records stage deterministically with no LLM calls)"
+        required: false
+        type: choice
+        options: ["on", "off"]
+        default: "on"
+      cache_fallback_models:
+        description: "Comma-separated cached model ids to reuse before making a paid call"
+        required: false
+        type: string
+        default: ""
   repository_dispatch:
     types: [pipeline-run]
 
@@ -143,6 +169,11 @@ env:
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
   PIPELINE_METRIC_TOOLSET: ${{ inputs.metric_toolset || 'workspace' }}
+  PIPELINE_EXTRACT_MODEL: ${{ inputs.extract_model || '' }}
+  PIPELINE_RECORDS_MODEL: ${{ inputs.records_model || '' }}
+  PIPELINE_METRIC_MODEL: ${{ inputs.metric_model || '' }}
+  PIPELINE_RECORDS_MODELS: ${{ inputs.records_models || 'on' }}
+  PIPELINE_CACHE_FALLBACK_MODELS: ${{ inputs.cache_fallback_models || '' }}
   ROOT: ${{ github.workspace }}/.pipeline
   PYTHONUNBUFFERED: "1"  # every line reaches the log as it is printed
 

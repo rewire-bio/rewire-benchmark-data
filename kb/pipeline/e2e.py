@@ -151,7 +151,7 @@ def names_agree(view: Any, written: list[dict[str, Any]], system: str) -> bool:
     known = [record.get("name"), (record.get("attributes") or {}).get("reported_name")]
     wanted = [set(tokens(n)) for n in known if n and tokens(n)]
     if not wanted:
-        return True
+        return False
     words = [set(tokens(r.get("name") or "")) for r in written]
     return any(w <= have or (have <= w and distinctive(have)) for w in wanted for have in words)
 
@@ -254,16 +254,16 @@ def trace_paper(
     counts = dict.fromkeys(COUNTS, 0)
     losses: dict[str, Any] = {}
     kept = traced if store_grain() else twins(traced)
+    # Track extraction recall before cross-kind twin collapsing so missed figure/text copies stay visible.
+    counts["all_cells"] = len(traced)
+    counts["all_extracted"] = sum(entry["reached"] >= 1 for entry in traced)
+    counts["all_recorded"] = sum(entry["reached"] >= 2 for entry in traced)
     for entry in kept:
-        counts["all_cells"] += 1
         counts["undirected"] += entry["undirected"]
-        counts["all_extracted"] += entry["reached"] >= 1
-        counts["all_recorded"] += entry["reached"] >= 2
         if not entry["scored"]:
             continue
         if entry.get("aside"):
             counts["set_aside"] += 1
-            continue
         counts["cells"] += 1
         for depth, step in enumerate(STEPS, start=1):
             counts[step] += entry["passed"] >= depth
@@ -346,8 +346,10 @@ def measures(vocab: Any, printed: str) -> set[str]:
     spelt = "".join(words)
     single = re.sub(r"\b(\w{4,}[^\Ws])s\b", r"\1", spelt)  # "F1 scores", "Pearson correlations"
     whole = vocab.heading(printed)
+    if whole:
+        return {whole}
     found = {*vocab.caption_metrics(spelt).values(), *vocab.caption_metrics(single).values()}
-    return {*([whole] if whole else []), *found}
+    return found if len(found) == 1 else set()
 
 
 @cache
@@ -366,7 +368,7 @@ def summarise(per_paper: dict[str, dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {
         "papers": len(per_paper),
         **total,
-        "not_in_store": total["all_cells"] - total["cells"] - total["undirected"],
+        "not_in_store": total["all_cells"] - total["printed_twice"] - total["cells"] - total["undirected"],
     }
     for step in STEPS:
         out[f"{step}_share"] = share(total[step], total["cells"])

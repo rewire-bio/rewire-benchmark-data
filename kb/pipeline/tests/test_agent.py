@@ -241,11 +241,23 @@ def test_runner_asks_once_more_when_the_agent_stops_without_answering(tmp_path: 
 
 def test_runner_flags_a_run_with_no_tokens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     empty = result(usage={"input_tokens": 0, "output_tokens": 0})
-    empty.result = "API Error: 402 insufficient credits"
+    empty.result = "internal server error"
     runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=scripted([], empty))
     record = runner.run(Task("s", "p", [], [], nudge="again"))
     assert record["is_error"] and record["stop"] == "success: no tokens written" and record["passes"] == 1
-    assert "402 insufficient credits" in capsys.readouterr().out
+    assert "internal server error" in capsys.readouterr().out
+    # Out-of-credit error raises Stop instead of returning a cacheable/poisoned empty result.
+    from kb.pipeline.stage import Budget, Stop
+
+    broke = result(usage={"input_tokens": 0, "output_tokens": 0})
+    broke.result = "API Error: 402 insufficient credits"
+    credit_runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=scripted([], broke))
+    with pytest.raises(Stop, match="no credit left"):
+        credit_runner.run(Task("s2", "p", [], []))
+    # Free provider bypasses shared Budget(cap_usd=0.0) without raising BudgetExceeded.
+    free = Runner(tmp_path, 0.0, "subscription", "claude-sonnet-5-5", query=scripted([], result()))
+    free.purse = Budget(cap_usd=0.0)
+    assert free.run(Task("s3", "p", [], [], empty_ok=True))["is_error"] is False
 
 
 def test_runner_without_result_raises(tmp_path: Path) -> None:

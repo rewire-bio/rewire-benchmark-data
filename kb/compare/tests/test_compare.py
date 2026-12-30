@@ -51,6 +51,18 @@ def test_a_configuration_with_no_model_is_not_ready(tmp_path):
     assert report["ready_new"]["ready"] == 0 and report["ready_new"]["lacking"]["system"] == 1
 
 
+def test_by_design_metric_still_reports_other_missing_fields(tmp_path):
+    from link_store import Store
+
+    s = Store(store(tmp_path / "a", "10", parent=False))
+    s.results[0]["attributes"]["metric"] = "count"
+    s.results[0]["attributes"]["metric_direction"] = None
+    s.results[0]["attributes"]["unit"] = None
+    out = compare.ready(s)
+    assert out["not_comparable"] == 1 and out["comparable"] == 0
+    assert out["lacking"]["system"] == 1 and out["lacking"]["unit"] == 1 and out["lacking"]["direction"] == 0
+
+
 def test_one_paper_is_compared_by_its_work_id(tmp_path):
     from link_store import Store
     old = Store(store(tmp_path / "old", "0.91"))

@@ -55,7 +55,7 @@ from kb.pipeline.contracts import (
     Structured,
     Work,
 )
-from kb.pipeline.stage import Context, Stage, Stop
+from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
 from kb.pipeline.stages.cast import setting as cast_setting
 from kb.pipeline.structure import pdf
 from kb.pipeline.structure.store import Index
@@ -129,12 +129,6 @@ def cleared() -> None:
     for made in getattr(MADE, "folders", []):
         shutil.rmtree(made, ignore_errors=True)
     MADE.folders = []
-
-
-def out_of_credit(error: Exception) -> bool:
-    """The API refused the call because the account's spend limit is reached. No later call in this
-    run can succeed, so the run stops as it does at its own cap and finished papers keep their outputs."""
-    return "usage limits" in str(error) or "credit balance" in str(error)
 
 
 @cache

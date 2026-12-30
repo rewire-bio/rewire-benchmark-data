@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from kb.pipeline import legacy
 from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, Structured, Work
-from kb.pipeline.stage import Context, Skip, Stage, Stop
+from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.structure.locate import Found, Locator
 from kb.pipeline.structure.model import Document
 
@@ -209,6 +209,11 @@ class ExtractStage(Stage):
         except llm.BudgetExceeded as stop:
             ctx.budget.charge(session.spent)
             raise Stop(str(stop)) from stop
+        except Exception as error:
+            if not out_of_credit(error):
+                raise
+            ctx.budget.charge(session.spent)
+            raise Stop(f"the API account has no credit left: {error}") from error
         ctx.budget.charge(session.spent)
         if doc is None:
             raise Skip("a file of the paper is not in the object cache")

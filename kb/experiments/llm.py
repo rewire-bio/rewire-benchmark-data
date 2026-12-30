@@ -52,6 +52,12 @@ FALLBACK = "claude-sonnet-5-5"
 HAIKU_LONG_PROMPT = (100_000, 5.0)
 
 
+def cache_fallback_models() -> tuple[str, ...]:
+    """Earlier models whose cached answer may be reused before making a paid call."""
+    raw = os.environ.get("PIPELINE_CACHE_FALLBACK_MODELS") or ""
+    return tuple(m.strip() for m in raw.split(",") if m.strip())
+
+
 def keep(path: Path, record: dict) -> None:
     """Store an answer whole: written beside its place and moved there in one step, so two papers
     that get the same answer at once cannot leave a file that is part one and part the other."""
@@ -176,6 +182,15 @@ class Session:
                 if legacy != path and legacy.exists():
                     shutil.copyfile(legacy, path)
                     break
+        if not path.exists():
+            for fb in cache_fallback_models():
+                fb_path = self.cache / "llm" / f"{call_key(fb, effort, system, content, schema, repeat)}.json"
+                if fb_path.exists():
+                    stored_fb = json.loads(fb_path.read_text())
+                    if stored_fb.get("stop_reason") != "refusal":
+                        self.calls["cached"] += 1
+                        self.answers_cost += stored_fb["cost_usd"]
+                        return {**stored_fb, "cached": True}
         stored = json.loads(path.read_text()) if path.exists() else None
         if stored and stored["stop_reason"] == "refusal":
             # A refusal stored by an earlier version is asked again when the cap allows it.

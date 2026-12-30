@@ -79,7 +79,11 @@ def sniffed(sample: bytes) -> str:
 
 
 def rows_of(data: bytes, delimiter: str) -> list[list[str]]:
-    return list(csv.reader(io.StringIO(data.decode("utf-8-sig", "replace")), delimiter=delimiter))
+    text = data.decode("utf-8-sig", "replace").replace("\x00", "")
+    try:
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+    except csv.Error:
+        return []
 
 
 def read_delimited(data: bytes, delimiter: str, at: dict[str, Any], name: str, number: int) -> list[Table]:

@@ -907,11 +907,48 @@ def test_writer_rules_list_the_commonest_wrong_answers_first():
 
 
 def test_out_of_credit_reads_both_providers():
-    from kb.pipeline.stage import out_of_credit
+    from kb.pipeline.stage import Budget, out_of_credit
 
     assert out_of_credit(RuntimeError("OpenRouter: {'code': 402, 'message': 'Insufficient credits'}"))
     assert out_of_credit(RuntimeError("HTTP Error 402: Payment Required"))
+    assert out_of_credit(RuntimeError("You've hit your weekly limit · out of usage credits"))
     assert not out_of_credit(RuntimeError("HTTP Error 429: Too Many Requests"))
+    b = Budget(cap_usd=0.0)
+    assert b.take(0.0) == 0.0
+    assert b.take(0.1) is None
+
+
+def test_compare_stage_of_work_and_records_deterministic_mode(monkeypatch):
+    from kb.pipeline.contracts import Work
+    from kb.pipeline.stages.compare import CompareStage
+    from kb.pipeline.stages.records import RecordsStage
+
+    w = Work(work_id="doi:10.1/a", kind="paper", files=[])
+    assert CompareStage().of_work(w)["work_id"] == "doi:10.1/a"
+    monkeypatch.setenv("PIPELINE_RECORDS_MODELS", "off")
+    monkeypatch.setenv("PIPELINE_RECORDS_MODEL", "deepseek/deepseek-v4.1-flash")
+    monkeypatch.setenv("PIPELINE_METRIC_MODEL", "deepseek/deepseek-v4.1-flash")
+    s = RecordsStage().settings()
+    assert s["records_models"] == "off"
+    assert s["records_model"] == "deepseek/deepseek-v4.1-flash"
+    assert s["metric_model"] == "deepseek/deepseek-v4.1-flash"
+
+
+def test_extract_stage_stops_on_out_of_credit(ctx, monkeypatch):
+    from kb.pipeline import stage as stage_mod
+    from kb.pipeline.contracts import Work
+    from kb.pipeline.stages.extract import ExtractStage
+
+    class FakeEx:
+        sources = type("S", (), {"release_object": lambda *a: b""})()
+        repo = type("R", (), {"github_get": lambda *a: None})()
+
+        def extract(self, *a, **k):
+            raise RuntimeError("OpenRouter: Insufficient credits")
+
+    monkeypatch.setattr("kb.pipeline.stages.extract.extractor", lambda: FakeEx())
+    with pytest.raises(stage_mod.Stop, match="no credit left"):
+        ExtractStage().run(Work(work_id="doi:10.1/a", kind="paper", files=[]), {}, ctx)
 
 
 # ----------------------------------------------------------------------------- link, two-step linker
