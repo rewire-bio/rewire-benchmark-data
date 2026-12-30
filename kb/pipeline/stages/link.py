@@ -62,7 +62,7 @@ from kb.pipeline.structure.store import Index
 
 LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
-MATCHERS = ("ranked", "model", "resolve")
+MATCHERS = ("ranked", "fuzzy", "dense", "glinker", "model", "resolve")
 AGENT = Path(__file__).resolve().parent.parent / "agent"
 KNOWN = 30  # most of the paper's already linked systems offered to the two-step linker as candidates
 RESOLVE_TOKENS = 32_000  # room for one reply of the two-step linker
@@ -484,12 +484,22 @@ class LinkStage(Stage):
             structured = inputs["structure"]
             assert isinstance(structured, Structured)
             index = store_index(structured, ctx)
+        mentions_out = inputs.get("mentions")
+        abbrevs: dict[str, str] = {}
+        if mentions_out is not None and hasattr(mentions_out, "mentions"):
+            for m in mentions_out.mentions:
+                if getattr(m, "by", None) == "abbreviation" and getattr(m, "long", None):
+                    abbrevs.setdefault(m.text.casefold(), m.long)
         items = []
         for rec in extraction.records:
             r = rec.model_dump()
+            raw_labels = labels_of(r)
+            if abbrevs:
+                expanded = [abbrevs[lbl.casefold()] for lbl in raw_labels if lbl.casefold() in abbrevs]
+                raw_labels = list(dict.fromkeys([*raw_labels, *expanded]))
             item = {
                 "id": rec.pred_id,
-                "labels": labels_of(r),
+                "labels": raw_labels,
                 "locator": " ".join(filter(None, [r.get("table_ref"), r.get("context")])),
                 "caption": r.get("caption") or "",
                 "paper": paper,
@@ -539,8 +549,13 @@ class LinkStage(Stage):
         extraction = inputs.get("extract")
         if isinstance(extraction, Extraction):
             rules = ctx.settings.get("writer_rules", writer_rules.score)
+            structured = inputs.get("structure")
             try:
-                found = dict(rules(work, extraction, ctx.settings.get("catalogue", catalogue)()))
+                if rules is writer_rules.score and isinstance(structured, Structured):
+                    found = dict(rules(work, extraction, ctx.settings.get("catalogue", catalogue)(),
+                                       document=headings.continued(structured.document)))  # fmt: skip
+                else:
+                    found = dict(rules(work, extraction, ctx.settings.get("catalogue", catalogue)()))
                 notes.extend(found.pop("notes", []))
                 metrics.update(found)
             except Exception as error:  # a fault in the side score must not cost the stage its output

@@ -35,6 +35,26 @@ create index seen_place on seen(work, place);
 create index holds_key on holds(key);
 """
 NEAR_MIN = 4  # a shorter key is inside too many others to be worth listing as near
+LOWERCASE_TOOLS = frozenset(
+    {
+        "kallisto",
+        "salmon",
+        "samtools",
+        "bwa",
+        "bcftools",
+        "minimap2",
+        "bowtie",
+        "hisat",
+        "star",
+        "tophat",
+        "picard",
+        "bedtools",
+        "deeptools",
+        "cutadapt",
+        "fastp",
+        "trimmomatic",
+    }
+)
 
 
 def build(papers: Iterable[tuple[str, Mentions]], names: Names) -> sqlite3.Connection:
@@ -80,7 +100,7 @@ def build(papers: Iterable[tuple[str, Mentions]], names: Names) -> sqlite3.Conne
                 kind,
                 n_papers,
                 n,
-                bool(re.search(r"[A-Z0-9]", name)),
+                bool(re.search(r"[A-Z0-9]", name)) or k in LOWERCASE_TOOLS or (kind == "system" and n_papers >= 2),
                 any(s in held for s in [k, *joined_to.get(k, [])]),
             ),
         )

@@ -103,7 +103,7 @@ def place_of(path: str, placed: list[dict[str, Any]]) -> tuple[str | None, str |
 
 def located(record: ExtractedValue, locator: Locator, placed: list[dict[str, Any]]) -> Found:
     if record.kind == "figure":
-        return None, "read from a figure, which the store does not read"
+        return locator.figure(getattr(record, "figure_id", None), getattr(record, "caption", None))
     sha, member, why = place_of(record.file or "", placed)
     if sha is None:
         return None, why

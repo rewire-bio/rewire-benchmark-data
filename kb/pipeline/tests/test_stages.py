@@ -2114,3 +2114,48 @@ def test_a_figure_whose_subjects_are_no_systems_reports_the_papers_one_own_syste
     lone = read.model_copy(update={"decisions": [d.model_copy(update={"named": "X"}) for d in read.decisions]})
     assert [f["pred_id"] for f in records.unlisted(held, lone, knowing)[1]] == ["a", "b", "d", "e", "f", "i", "g", "h"]
     assert records.unlisted(held, lone, cast)[1] == []
+
+
+def test_link_stage_unlocks_fuzzy_dense_glinker_and_expands_mentions(ctx, monkeypatch):
+    from kb.pipeline.contracts import ExtractedValue, Extraction, Mention, Mentions
+    from kb.pipeline.stages.link import MATCHERS, LinkStage
+
+    for name in ("fuzzy", "dense", "glinker"):
+        assert name in MATCHERS
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "fuzzy")
+    cat = type("C", (), {"store": type("S", (), {"records": {}, "paper_of": {}})()})()
+    seen_labels: list[list[str]] = []
+    monkeypatch.setitem(
+        legacy.module("link_match").MATCHERS,
+        "fuzzy",
+        lambda item, c: seen_labels.append(item["labels"]) or {"system": None, "why": "fuzzy"},
+    )
+    ctx.settings["catalogue"] = lambda: cat
+    ctx.settings["benchmark_items"] = lambda: {}
+    ext = Extraction(
+        work_id="doi:10.1/a",
+        extractor_version="v",
+        records=[ExtractedValue(pred_id="p1", kind="table", value="0.9", labels=["AG", "AUC"])],
+    )
+    mentions_out = Mentions(
+        work_id="doi:10.1/a",
+        mentions=[Mention(by="abbreviation", place="p1", role="body", text="AG", long="AlphaGenome")],
+    )
+    out = LinkStage().run(make_work(), {"extract": ext, "mentions": mentions_out}, ctx)
+    assert out.matcher == "fuzzy"
+    assert "AlphaGenome" in seen_labels[0]
+    # Verify writer_rules.score receives continued document when Structured is present (covers link.py:555)
+    from kb.pipeline import writer_rules
+    from kb.pipeline.contracts import Structured
+    from kb.pipeline.structure.model import Document, Parser
+
+    seen_docs: list = []
+    monkeypatch.setattr(writer_rules, "score", lambda w, e, c, document=None: seen_docs.append(document) or {})
+    doc = Document(work_id="doi:10.1/a", parser=Parser(name="t", version="1"), files=[])
+    LinkStage().evaluate(
+        make_work(),
+        out,
+        {"extract": ext, "structure": Structured(document=doc)},
+        ctx,
+    )
+    assert len(seen_docs) == 1 and seen_docs[0] is not None

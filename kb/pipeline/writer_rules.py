@@ -29,9 +29,15 @@ MEASURES = ("written", "system_named", "system_agreement", "metric_agreement")
 KEPT = 8  # wrong answers listed per paper in the stage notes
 
 
-def score(work: Work, extraction: Extraction, cat: Any) -> dict[str, float | int | None]:  # pragma: no cover
+def score(
+    work: Work, extraction: Extraction, cat: Any, document: Any = None
+) -> dict[str, float | int | None]:  # pragma: no cover
     """The writer's rules on one dev gold paper ({} for any other paper). Reads the real gold and writer."""
+    from kb.pipeline import headings
     from kb.pipeline.stages.extract import GOLD, extractor, gold_papers, gold_paths, remap
+
+    if document is not None:
+        extraction = headings.told_apart(extraction, document)
 
     paper = gold_papers().get(work.work_id.lower())
     if not paper:

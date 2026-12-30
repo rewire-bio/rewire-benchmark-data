@@ -124,6 +124,15 @@ def test_rule_a_check_makes_the_rows_again_and_compares(root, capsys):
     # the one file of the table no longer holds what the papers' files hold, and that is said too
     assert wrong[1].startswith("derived/corpus/tables/") and wrong[1].endswith("rows differ from the papers' files")
     assert len(wrong) == 2
+    from pathlib import Path
+
+    merged_path = Path(tables.merged_files(root, tables.pointer(root, tables.CURRENT))["value"])
+    saved_merged = merged_path.read_bytes()
+    try:
+        tables.write_parquet(merged_path, tables.columns("value"), [])
+        assert any(w.startswith("api parity value:") for w in tables.check_api_parity(root))
+    finally:
+        merged_path.write_bytes(saved_merged)
     text = (folder / tables.LISTED).read_text()
     (folder / tables.LISTED).write_text(
         text.replace(value["row_hash"], "0" * 64).replace('"table": "value"', '"table": "value"')

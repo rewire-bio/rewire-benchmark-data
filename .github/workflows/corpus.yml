@@ -264,7 +264,13 @@ jobs:
           uv run pipeline corpus names --root "$ROOT" | tee "$RUNNER_TEMP/names.json"
           uv run pipeline corpus groups --root "$ROOT" | tee "$RUNNER_TEMP/groups.json"
           { echo "Name groups (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/groups.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          for pass in names groups; do
+          passes="names groups"
+          if [ -n "$PIPELINE_EMBEDDER" ]; then
+            uv run --no-sync pipeline corpus same --root "$ROOT" | tee "$RUNNER_TEMP/same.json"
+            { echo "Same names (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/same.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            passes="names groups same"
+          fi
+          for pass in $passes; do
             aws s3 sync "$ROOT/derived/corpus/$pass" "s3://$R2_BUCKET/derived/corpus/$pass/" \
               --endpoint-url "$ENDPOINT" --only-show-errors
           done
