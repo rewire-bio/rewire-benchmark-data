@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import re
 import shutil
 from collections.abc import Callable
@@ -30,6 +31,8 @@ from typing import Any
 
 from kb.pipeline import database, export
 from kb.pipeline import schema as schema_mod
+from kb.pipeline.agent import table_reader
+from kb.pipeline.contracts import Rows
 
 ARTICLE = ("article-xml", "article-html", "article-pdf")
 SUPPLEMENT = "supplement"
@@ -241,6 +244,19 @@ def same_names(
     return groups
 
 
+def table_reader_model(spec: str) -> str:
+    """Translate PIPELINE_ROWS provider format into a table_reader model id."""
+    if spec.startswith("openrouter:"):
+        return spec.removeprefix("openrouter:")
+    if spec.startswith("anthropic:"):
+        rest = spec.removeprefix("anthropic:")
+        for candidate in (f"anthropic/{rest}", f"anthropic/{rest.replace('-5-5', '-5.5')}"):
+            if candidate in table_reader.PRICES:
+                return candidate
+        return f"anthropic/{rest}"
+    return spec
+
+
 def proposed(
     out: Path, collected: list[dict[str, Any]], run: Run, wanted: str, propose: Propose, cap_usd: float
 ) -> Path:
@@ -252,8 +268,9 @@ def proposed(
     from kb.pipeline.contracts import Structured
     from kb.pipeline.store import Store
 
+    struct_cap = str(cap_usd) if table_reader.priced(os.environ.get("PIPELINE_TABLE_READER", "")) else "0"
     run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(out / "root"),
-         "--all", "--to", "structure", "--cap-usd", "0"])  # fmt: skip
+         "--all", "--to", "structure", "--cap-usd", struct_cap])  # fmt: skip
     stored = Store(out / "root")
     papers = []
     for paper in collected:
@@ -267,6 +284,40 @@ def proposed(
     return path
 
 
+def graphed(out: Path, schema: schema_mod.Schema, rows: list[Rows], groups: list[dict[str, Any]]) -> str:
+    """Write the run's knowledge graph tables to `<out>/graph` and return the report's lines on them."""
+    from kb.pipeline import graph
+
+    listed = out / "works.jsonl"
+    works = [json.loads(line) for line in listed.read_text().splitlines()] if listed.is_file() else []
+
+    def original(sha256: str) -> bytes | None:
+        path = out / "objects" / sha256
+        return path.read_bytes() if path.is_file() else None
+
+    try:
+        tables = graph.build(schema, rows, works, groups)
+        held = graph.write(tables, out / "graph", schema)
+        loose, checked = graph.loose(tables), graph.check(tables, original)
+    except Exception as error:  # the database is written: a graph that fails must not cost the report
+        return f"\nThe knowledge graph was not written ({type(error).__name__}: {error}).\n"
+    statements = sum(n for name, n in held.items() if name.startswith(graph.STATEMENT))
+    text = (
+        f"\nThe knowledge graph is in graph/, one Parquet file for each table: {held['work']} works, "
+        f"{held['entity']} entities, {statements} statements, {held['evidence']} lines of evidence and "
+        f"{held['mapping']} mappings. {checked['resolve']} of {checked['addresses']} addresses print in the archived "
+        f"file what the evidence holds; {checked['without_address']} lines of evidence have no address "
+        "(a value the reader gave from a caption or the text, or one only a figure shows).\n"
+    )
+    if loose:
+        text += f"\n{len(loose)} ids in the graph point at no row (the first of them):\n\n"
+        text += "".join(f"- {line}\n" for line in loose[:20])
+    if checked["wrong"]:
+        text += "\nAddresses that do not print what the evidence holds (the first of them):\n\n"
+        text += "".join(f"- {statement}, {field}: {reason}\n" for statement, field, reason in checked["wrong"])
+    return text
+
+
 def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
            propose: Propose = by_the_reader, same: Same = said_by_the_reader,
@@ -275,6 +326,28 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
     out.mkdir(parents=True, exist_ok=True)
+    prior_reader = os.environ.get("PIPELINE_TABLE_READER")
+    translated = table_reader_model(os.environ.get("PIPELINE_ROWS", ""))
+    if prior_reader is None and table_reader.priced(translated):
+        # a PDF's tables are read by the reader of tables, or a PDF gives none
+        os.environ["PIPELINE_TABLE_READER"] = translated
+    try:
+        return _curate_inner(
+            papers, schema_file, out, run, archive, cap_usd, workers, wanted,
+            propose, same, supplements, supplement_rows, figures, knowledge, index,
+        )  # fmt: skip
+    finally:
+        if prior_reader is None:
+            os.environ.pop("PIPELINE_TABLE_READER", None)
+        else:
+            os.environ["PIPELINE_TABLE_READER"] = prior_reader
+
+
+def _curate_inner(
+    papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive,
+    cap_usd: float, workers: int, wanted: str, propose: Propose, same: Same,
+    supplements: bool, supplement_rows: int, figures: bool, knowledge: str, index: Path | None,
+) -> dict[str, Any]:  # fmt: skip
     collected = collect(requests(papers), out, archive, supplements)
     root = out / "root"
     if schema_file is None:
@@ -299,7 +372,7 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
     stored.parent.mkdir(parents=True, exist_ok=True)
     stored.write_text(json.dumps(groups, indent=1, ensure_ascii=False) + "\n")
     database.export(rows, out / "rows")
-    text = report(collected, latest_report(root), held, out)
+    text = report(collected, latest_report(root), held, out) + graphed(out, schema, rows, groups)
     if unjoined:
         text += f"\nNames that denote one thing were not joined: the session failed ({unjoined}). Run again to retry.\n"
     if groups:
