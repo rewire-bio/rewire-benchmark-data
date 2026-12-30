@@ -3,12 +3,12 @@
  "description": "One line of index/merged.jsonl: a work that was merged into another (section 4.9).",
  "properties": {
   "work_id": {
-   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|acl:(\\d{4}\\.[a-z0-9]+-[a-z0-9]+\\.\\d+|[A-Z]\\d{2}-\\d{4})|pmlr:v\\d+/[a-z][a-z0-9-]*\\d\\d[a-z]{0,2}|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
    "title": "Work Id",
    "type": "string"
   },
   "into": {
-   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|acl:(\\d{4}\\.[a-z0-9]+-[a-z0-9]+\\.\\d+|[A-Z]\\d{2}-\\d{4})|pmlr:v\\d+/[a-z][a-z0-9-]*\\d\\d[a-z]{0,2}|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
    "title": "Into",
    "type": "string"
   },

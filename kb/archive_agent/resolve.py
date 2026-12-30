@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 
 from . import net, sources
 from .llm import ModelUnavailable, SpendCapReached
-from .ids import norm_title, parse_request, title_similarity, work_id_for_doi
+from .ids import clean_doi, norm_title, parse_request, title_similarity, work_id_for_doi
 
 ACCEPT, MARGIN, FLOOR = 0.90, 0.10, 0.60
 Q = urllib.parse.quote
@@ -293,8 +293,12 @@ def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
         rec["title"] = meta.get("title", "")
         if meta.get("pdf_url"):
             rec["pdf_url"] = meta["pdf_url"].replace("http://", "https://", 1)
-        if meta.get("doi"):  # the same paper asked for by its DOI is this work
-            rec["aliases"] = [work_id_for_doi(meta["doi"])]
+        if meta.get("doi"):  # promote to canonical doi: work and record the proceedings id as an alias
+            rec["doi"] = clean_doi(meta["doi"])
+            orig = rec["work_id"]
+            rec["work_id"] = work_id_for_doi(meta["doi"])
+            if rec["work_id"] != orig:
+                rec["aliases"] = [orig]
     else:
         rec["arxiv"] = req["value"]
         hits = europepmc_search(f'DOI:"10.48550/arxiv.{req["value"]}"', get_json)

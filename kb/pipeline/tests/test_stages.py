@@ -444,6 +444,11 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     linked.settings["results"] = lambda preds, title, session: {}
     bare = make_work("doi:10.1/bare", roles=("supplement",))
     assert "artifact_sha256" not in records.new_source(bare)["attributes"]
+    assert records.new_source(make_work("acl:D18-1523"))["attributes"]["url"] == "https://aclanthology.org/D18-1523/"
+    assert (
+        records.new_source(make_work("pmlr:v119/chen20j"))["attributes"]["url"]
+        == "https://proceedings.mlr.press/v119/chen20j.html"
+    )
     linked.settings["writer"] = lambda: writer_module(GOOD)
     llm = legacy.module("llm")
 

@@ -15,13 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 SHA256 = r"^[0-9a-f]{64}$"
 # One form per scheme. A work id is compared as a string, so each work has exactly one spelling.
 WORK_ID = (
-    r"^(doi:10\.\d{4,9}/[^\sA-Z]+|arxiv:\d{4}\.\d{4,5}|pmc:PMC\d+|github:[^\sA-Z/]+/[^\sA-Z/]+"
+    r"^(doi:10\.\d{4,9}/[^\sA-Z]+|arxiv:\d{4}\.\d{4,5}|pmc:PMC\d+|acl:(\d{4}\.[a-z0-9]+-[a-z0-9]+\.\d+|[A-Z]\d{2}-\d{4})"
+    r"|pmlr:v\d+/[a-z][a-z0-9-]*\d\d[a-z]{0,2}|github:[^\sA-Z/]+/[^\sA-Z/]+"
     r"|huggingface:(datasets/|spaces/)?[^\sA-Z/]+/[^\sA-Z/]+|url:[^\sA-Z]+|sha256:[0-9a-f]{64})$"
 )
 FULL_TEXT = ("article-pdf", "article-xml", "article-html")
 KIND_OF_SCHEME = {
-    "doi": "paper", "arxiv": "paper", "pmc": "paper", "github": "repository", "huggingface": "repository",
-    "url": "other", "sha256": "unidentified",
+    "doi": "paper", "arxiv": "paper", "pmc": "paper", "acl": "paper", "pmlr": "paper",
+    "github": "repository", "huggingface": "repository", "url": "other", "sha256": "unidentified",
 }  # fmt: skip
 FOLDER_OF_KIND = {"paper": "papers", "repository": "repositories", "other": "pages", "unidentified": "unidentified"}
 

@@ -168,7 +168,7 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(p("pmlr:v37/ioffe15")["work_id"], "pmlr:v37/ioffe15")
         self.assertEqual(p("http://proceedings.mlr.press/v37/ioffe15.pdf")["work_id"], "pmlr:v37/ioffe15")
         self.assertEqual(p("proceedings.mlr.press/v37/ioffe15/ioffe15.pdf")["work_id"], "pmlr:v37/ioffe15")
-        for title in ("A title with D18-1523 inside", "Attention v2/all you need", "10.18653/v1/D18-1523"):
+        for title in ("A title with D18-1523 inside", "Attention v2/all you need", "10.18653/v1/D18-1523", "proceedings.mlr.press/v119/chen20j/extra/stuff"):
             self.assertNotIn(p(title)["kind"], ("acl", "pmlr"))
 
     def test_a_proceedings_id_takes_its_title_and_file_from_its_page(self):
@@ -181,10 +181,12 @@ class TestResolve(unittest.TestCase):
             asked.append(url)
             return (200, "text/html", acl, url) if "aclanthology" in url else (404, None, b"", url)
         rec, how = resolve.resolve("P02-1040", get_json=lambda url: None, get=get)
-        self.assertEqual((rec["work_id"], rec["title"], how), ("acl:P02-1040", "Bleu: a Method & more", "id given (acl)"))
-        self.assertEqual((asked, resolve.work_id(rec)), (["https://aclanthology.org/P02-1040/"], "acl:P02-1040"))
-        self.assertEqual(agent.start_url(rec), "https://aclanthology.org/P02-1040/")
-        self.assertEqual(rec["aliases"], ["doi:10.3115/1073083.1073135"])
+        self.assertEqual((rec["work_id"], rec["title"], how), ("doi:10.3115/1073083.1073135", "Bleu: a Method & more", "id given (acl)"))
+        self.assertEqual((asked, resolve.work_id(rec)), (["https://aclanthology.org/P02-1040/"], "doi:10.3115/1073083.1073135"))
+        self.assertEqual(agent.start_url(rec), "https://doi.org/10.3115/1073083.1073135")
+        self.assertEqual(agent.start_url({"acl": "P02-1040"}), "https://aclanthology.org/P02-1040/")
+        self.assertEqual(rec["aliases"], ["acl:P02-1040"])
+        self.assertEqual(rec["doi"], "10.3115/1073083.1073135")
         found = sources.proceedings(rec)
         self.assertEqual((found[0]["url"], found[0]["via"], found[0]["role_hint"]),
                          ("https://aclanthology.org/P02-1040.pdf", "acl-anthology", "article-pdf"))

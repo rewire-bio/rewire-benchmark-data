@@ -249,6 +249,11 @@ def test_a_work_id_has_one_spelling():
     assert ingest.normalise("GitHub:Owner/Name") == "github:owner/name"
     assert ingest.normalise("huggingface:datasets/A/b") == "huggingface:datasets/a/b"
     assert ingest.normalise("pmc:pmc123") == "pmc:PMC123"
+    assert ingest.normalise("acl:d18-1523") == "acl:D18-1523"
+    assert ingest.normalise("acl:2020.EMNLP-main.523") == "acl:2020.emnlp-main.523"
+    assert ingest.normalise("pmlr:V119/Chen20j") == "pmlr:v119/chen20j"
+    assert ingest.kind_of("acl:D18-1523") == "paper"
+    assert ingest.kind_of("pmlr:v119/chen20j") == "paper"
 
 
 def test_code_repositories_ride_along_without_new_versions(tmp_path):
