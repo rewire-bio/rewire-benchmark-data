@@ -210,6 +210,7 @@ def test_save_refuses_an_unfaithful_document_and_writes_a_searchable_one(tmp_pat
     assert read.resolve(hit["address"], data) == hit["text"]
     assert index.find("absent") == [] and len(index.tables()) == 1
     assert [t["label"] for t in index.tables("t.tsv")] == ["t.tsv"] and index.tables("nothing") == []
+    assert read.rows_of(b"a\n" + b"x" * 200_000, ",") == []
     assert [c["text"] for c in index.cells("t1")] == ["caller", "F1", "Union", "0.9"]
     (cell,) = index.cells("t1", "Union")
     assert (cell["row"], cell["col"], cell["header"], cell["address"].member) == (2, 1, 0, "d/t.tsv")

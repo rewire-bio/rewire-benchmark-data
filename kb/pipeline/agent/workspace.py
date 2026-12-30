@@ -129,9 +129,10 @@ def data_grids(name: str, data: bytes) -> dict[str, list[list[str]]]:
     """{locator name: rows} of a CSV, TSV or Excel file; {} for anything else or an unreadable file."""
     lower = name.lower()
     if lower.endswith((".csv", ".tsv")):
-        text = data.decode("utf-8-sig", "replace")
+        text = data.decode("utf-8-sig", "replace").replace("\x00", "")
+        delim = "\t" if lower.endswith(".tsv") else ","
         try:
-            return {name: list(csv.reader(io.StringIO(text), delimiter="\t" if lower.endswith(".tsv") else ","))}
+            return {name: list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))}
         except csv.Error:  # a field over the csv module's limit (a sequence in one cell): not a table to read
             return {}
     if lower.endswith((".xlsx", ".xlsm")):

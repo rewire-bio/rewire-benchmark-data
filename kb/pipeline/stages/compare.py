@@ -49,6 +49,10 @@ class CompareStage(Stage):
     def code_files(self) -> list[Path]:
         return [Path(__file__), legacy.KB / CHECK] if legacy.exists(CHECK) else []
 
+    def of_work(self, work: Work) -> Any:
+        # Compare reads the current store's entities, claims, evaluations and results (G15).
+        return {"entities": legacy.entities(), "work_id": work.work_id}
+
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Comparison:
         batch = inputs["records"]
         assert isinstance(batch, RecordBatch)

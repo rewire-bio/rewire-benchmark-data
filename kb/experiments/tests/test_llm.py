@@ -352,6 +352,15 @@ def test_openrouter_answers_like_the_anthropic_client(tmp_path, monkeypatch):
     assert llm.openrouter_model("deepseek/deepseek-v4.1-flash") == "deepseek/deepseek-v4.1-flash"
 
 
+def test_cache_fallback_models_reuse_stored_answers(tmp_path, monkeypatch):
+    paid = llm.Session(tmp_path, 5.0, FakeClient({"ok": 1}))
+    paid.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    monkeypatch.setenv("PIPELINE_CACHE_FALLBACK_MODELS", "claude-opus-5-5")
+    s = llm.Session(tmp_path, 0.0, FakeClient({"ok": 2}))
+    got = s.ask("deepseek/deepseek-v4.1-flash", "sys", CONTENT, SCHEMA, 0)
+    assert got["cached"] is True and got["data"] == {"ok": 1} and s.spent == 0.0
+
+
 def test_a_new_question_goes_to_the_local_model_and_a_stored_answer_is_still_used(tmp_path, monkeypatch):
     paid = llm.Session(tmp_path, 5.0, FakeClient({"x": 1}))
     paid.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)

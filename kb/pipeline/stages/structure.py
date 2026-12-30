@@ -38,15 +38,15 @@ from kb.pipeline.structure import read as readers
 MARKUP = ("article-xml", "article-html")
 MAX_BYTES = 60_000_000
 RULES = "ruling-lines"
+DOCLING = "docling"
 CACHE = Path(__file__).resolve().parents[2] / "experiments/.cache"  # kept between runs by the workflow
 
 
 def chosen_reader() -> str:
     name = os.environ.get("PIPELINE_TABLE_READER") or ""
-    if name and name != RULES and not table_reader.priced(name):
-        raise ValueError(
-            f"PIPELINE_TABLE_READER must be {RULES} or one of {', '.join(table_reader.PRICES)}, not {name!r}"
-        )
+    if name and name not in (RULES, DOCLING) and not table_reader.priced(name):
+        allowed = ", ".join(table_reader.PRICES)
+        raise ValueError(f"PIPELINE_TABLE_READER must be {RULES}, {DOCLING}, or one of {allowed}, not {name!r}")
     return name
 
 
@@ -114,6 +114,8 @@ class StructureStage(Stage):
         reader: Any = None
         if name == RULES:
             reader = pdf.ruled
+        elif name == DOCLING:
+            reader = ctx.settings.get("table_reader", lambda cap: table_reader.Docling())(ctx.budget.left)
         elif name:
             make = ctx.settings.get("table_reader", lambda cap: table_reader.Reader(CACHE, cap, name))
             reader = make(ctx.budget.left)
@@ -121,8 +123,11 @@ class StructureStage(Stage):
         doc = store.build(work.work_id, files, reader, name, tables_only)
         spent = float(getattr(reader, "spent", 0.0))
         ctx.budget.charge(spent)
-        if getattr(reader, "counts", {}).get("over the cap"):
+        counts = getattr(reader, "counts", {})
+        if counts.get("over the cap"):
             raise Stop("the spend cap was reached while reading PDF tables")
+        if counts.get("no answer"):
+            raise Stop(f"the table reader gave no answer on {counts['no answer']} page(s)")
         doc.unread.update(unread)
         held = {sha: data for sha, _, _, data in files}
         misses = store.check(doc, held.get)

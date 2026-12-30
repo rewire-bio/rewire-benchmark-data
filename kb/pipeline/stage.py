@@ -36,8 +36,19 @@ def out_of_credit(error: Exception) -> bool:
     """The API refused a call because the account's own spend limit is reached. No later paid call
     can succeed, so a stage turns this into Stop, as at the run's cap, and finished papers keep their
     outputs."""
-    text = str(error)
-    return any(sign in text for sign in ("usage limits", "credit balance", "Insufficient credits", "Payment Required"))
+    text = str(error).lower()
+    return any(
+        sign in text
+        for sign in (
+            "usage limits",
+            "credit balance",
+            "insufficient credits",
+            "payment required",
+            "hit your weekly limit",
+            "hit your limit",
+            "out of usage credits",
+        )
+    )
 
 
 def sha256(data: bytes) -> str:
@@ -121,7 +132,9 @@ class Budget:
         while running calls or other stages' offers hold the room it needs, and returns None when
         it cannot fit with nothing else running."""
         with self._lock:
-            while worst >= self._room():
+            if worst <= 0:
+                return self._room()
+            while worst > self._room():
                 if not self.held_usd and not self._offers:
                     return None
                 self._lock.wait(timeout=5)

@@ -211,11 +211,7 @@ def other_place(cell: dict, locator: str) -> bool:
     apart = apart or (bool(files) and Path(at.get("file") or "").name not in files)
     there = numbered(locator)
     here = numbered(" ; ".join(str(x) for x in (at.get("sheet"), at.get("figure_id"), cell.get("caption")) if x))
-    # a repeat in another table or figure often shortens a heading, so there the names are asked
-    # for only where the gold found no measure stated for the cell
-    said = cell.get("semantic") or {}
-    unmeasured = not said.get("metric_concept") and squash(said.get("metric_printed") or "") in ("", "unreported")
-    apart = apart or (unmeasured and bool(there) and bool(here) and not there & here)
+    apart = apart or (bool(there) and bool(here) and not there & here)
     if not apart:
         return False
     said = squash(locator)

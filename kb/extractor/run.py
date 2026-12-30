@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import zipfile
@@ -58,11 +59,19 @@ SUPPLEMENT_ROLES = ("supplement", "other")  # "other" is a data file attached to
 ORIGIN_EXTENSIONS = {"xlsx": "xlsx", "xlsm": "xlsx", "xls": "xls", "csv": "csv", "tsv": "tsv", "pdf": "pdf", "zip": "zip"}
 
 
+def chosen_model() -> str | None:
+    """Optional override for extraction model (PIPELINE_EXTRACT_MODEL)."""
+    name = (os.environ.get("PIPELINE_EXTRACT_MODEL") or "").strip()
+    return name or None
+
+
 def version() -> str:
     """First 12 hex digits of the pipeline arm's fingerprint: code, parts, prompts and config."""
     prompts = [pipeline.HERE / p for p in pipeline.PROMPTS]
     parts = (*(Path(m.__file__) for m in pipeline.PARTS), Path(repo.__file__))
-    return ledger.fingerprint(Path(pipeline.__file__), CONFIG, prompts, parts)["arm_sha256"][:12]
+    model = chosen_model()
+    cfg = {**CONFIG, "models": [model]} if model else CONFIG
+    return ledger.fingerprint(Path(pipeline.__file__), cfg, prompts, parts)["arm_sha256"][:12]
 
 
 def slug(work_id: str) -> str:
@@ -291,9 +300,12 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
         for r in rows:
             fh.write(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n")
     before = (session.answers_cost, dict(session.calls))
-    records = pipeline.extract(folder, prepass, CONFIG, session, 0)
+    model = chosen_model()
+    cfg = {**CONFIG, "models": [model]} if model else CONFIG
+    models = [model] if model else list(pipeline.MODELS)
+    records = pipeline.extract(folder, prepass, cfg, session, 0)
     return {
-        "work_id": work["work_id"], "extractor_version": version(), "models": list(pipeline.MODELS),
+        "work_id": work["work_id"], "extractor_version": version(), "models": models,
         "sources": [f["sha256"] for f in files if "origin" not in f],  # the paper's own files
         "files": [{"sha256": f["sha256"], "path": f["path"], **({"origin": f["origin"]} if "origin" in f else {})} for f in files],
         "repositories": repositories,

@@ -383,10 +383,14 @@ def xls_tables(path: Path, rel: str, most: int | None = None):
 
 def delimited_tables(path: Path, rel: str, delim: str, most: int | None = None):
     raw = path.read_bytes()
-    text = raw.decode("utf-8-sig", errors="replace")
+    text = raw.decode("utf-8-sig", errors="replace").replace("\x00", "")
     grid = {}
     cut = None
-    for r, row in enumerate(csv.reader(io.StringIO(text), delimiter=delim), start=1):
+    try:
+        parsed = list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
+    except csv.Error:
+        parsed = []
+    for r, row in enumerate(parsed, start=1):
         if full(grid, most):
             cut = r
             break

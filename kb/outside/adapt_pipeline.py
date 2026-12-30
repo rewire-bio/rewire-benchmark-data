@@ -40,8 +40,12 @@ def rows(root, set_name, paper):
             ev = records.get(fate.get("evaluation") or "") or {}
             linked = [records.get(link["target_id"], {}).get("name", "") for link in ev.get("links", [])]
             row["stage"] = "written"
-            row["fields"]["metric"] = " ; ".join([a.get("metric") or "", a.get("metric_qualifier") or "", fate.get("metric_label") or "", labels])
-            row["fields"]["test_dataset"] = " ; ".join([a.get("metric_qualifier") or "", labels, ev.get("name", ""), *linked])
+            row["fields"]["metric"] = " ; ".join(
+                x for x in (a.get("metric") or "", a.get("metric_qualifier") or "", fate.get("metric_label") or "") if x
+            )
+            row["fields"]["test_dataset"] = " ; ".join(
+                x for x in (a.get("metric_qualifier") or "", labels, ev.get("name", ""), *linked) if x
+            )
             row["labels"] = ""
         out.append(row)
     return out

@@ -14,19 +14,19 @@ FIELD_OF = {"metric": "metric", "dataset": "test_dataset"}
 NUM = re.compile(r"-?\d+(?:\.\d+)?")
 
 METRICS = {
-    "f1": r"\bf ?-? ?1\b|\bf ?-? ?score|\bf ?-? ?measure|\bf\b",
+    "f1": r"\bf ?-? ?1\b|\bf ?-? ?score|\bf ?-? ?measure",
     "accuracy": r"\bacc\b|accuracy|\bacc\.",
     "rouge1": r"\br(?:ouge|g)? ?-? ?1\b",
     "rouge2": r"\br(?:ouge|g)? ?-? ?2\b",
     "rougel": r"\br(?:ouge|g)? ?-? ?l\b",
     "bleu": r"bleu",
-    "bleu4": r"bleu ?-? ?4|\bb ?-? ?4\b|bleu",
+    "bleu4": r"bleu ?-? ?4|\bb ?-? ?4\b",
     "perplexity": r"perplexity|\bppl\b|\bpp\b",
-    "precision": r"\bprec|\bp\b",
-    "recall": r"\brec|\br\b",
+    "precision": r"\bprec(?:ision)?\b",
+    "recall": r"\brec(?:all)?\b",
     "avg": r"\bavg|average|\bmean\b",
-    "sentaccuracy": r"sent|sentence|overall|frame|semantic",
-    "overallaccuracy": r"overall|sent|sentence|frame|semantic",
+    "sentaccuracy": r"(?:sent|sentence|overall|frame|semantic).{0,20}\bacc(?:uracy|\.)?\b|\bacc(?:uracy|\.)?\b.{0,20}(?:sent|sentence|overall|frame|semantic)",
+    "overallaccuracy": r"(?:overall|sent|sentence|frame|semantic).{0,20}\bacc(?:uracy|\.)?\b|\bacc(?:uracy|\.)?\b.{0,20}(?:overall|sent|sentence|frame|semantic)",
     "em": r"\bem\b|exact",
     "fnmi": r"nmi",
     "fbc": r"b ?-? ?cubed|\bfbc\b|b3",
@@ -75,7 +75,8 @@ def metric_named(gold, text):
 
 def dataset_named(gold, text):
     """Every word of the gold name (or of its bracketed short form) is printed in the text."""
-    body = compact(text)
+    body_tokens = set(re.findall(r"[a-z]+|\d+", text.lower().replace("’", "")))
+    body_compact = compact(text)
     short = re.findall(r"\(([^)]+)\)", gold)
     forms = [re.sub(r"\([^)]*\)", " ", gold), *short]
     for form in forms:
@@ -85,7 +86,7 @@ def dataset_named(gold, text):
         ok = True
         for w in words:
             alts = [w] + ([w[2:]] if re.fullmatch(r"(19|20)\d\d", w) else [])
-            if not any(a in body for a in alts):
+            if not any((a in body_compact if len(a) >= 4 else a in body_tokens) for a in alts):
                 ok = False
         if ok:
             return True
