@@ -226,28 +226,144 @@ jobs:
         run: |
           # The bucket's index lists every archived work and file, papers from the archival agent included.
           mkdir -p "$ROOT/index" "$ROOT/objects"
-          for f in works.jsonl files.jsonl; do
-            aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
+          for f in works.jsonl files.jsonl merged.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors || true
           done
-          echo "CHOICE=$CHOICE --index $ROOT/index" >> "$GITHUB_ENV"
-          # shellcheck disable=SC2086
-          uv run pipeline sources $CHOICE --index "$ROOT/index" --keys > "$RUNNER_TEMP/keys.txt"
-          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
-          while read -r sha key; do
-            aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
-          done < "$RUNNER_TEMP/keys.txt"
+          test -f "$ROOT/index/works.jsonl" && test -f "$ROOT/index/files.jsonl"
+          CHOICE="$CHOICE --index $ROOT/index"
+          from_stage="$FROM"
+          [ "$from_stage" = "intake" ] && from_stage="extract"
           uv run pipeline stages | tee "$RUNNER_TEMP/stages.txt"
+          before_from=true
           while read -r stage version _; do
             [ "$version" = "stub" ] && continue
+            [ "$stage" = "$from_stage" ] && before_from=false
             folder=$(uv run python -c "from kb.pipeline.stages import default; print({s.name: s.folder for s in default()}['$stage'])")
-            aws s3 sync "s3://$R2_BUCKET/derived/$folder/$version/" "$ROOT/derived/$folder/$version/" \
-              --endpoint-url "$ENDPOINT" --only-show-errors
-            if [ "$stage" = extract ]; then
-              aws s3 sync "s3://$R2_BUCKET/derived/extractions/$version/" "$ROOT/derived/extractions/$version/" \
-                --endpoint-url "$ENDPOINT" --only-show-errors
+            if [ "$before_from" = "true" ]; then
+              if [ "$stage" = "structure" ]; then
+                aws s3 sync "s3://$R2_BUCKET/derived/structure/" "$ROOT/derived/structure/" \
+                  --exclude "*" --include "*/_version.json" --endpoint-url "$ENDPOINT" --only-show-errors || true
+                mapfile -t paid_vers < <(uv run python - "$ROOT/derived/structure" <<'PY'
+          import json, sys
+          from pathlib import Path
+          base = Path(sys.argv[1])
+          if base.is_dir():
+              for v in sorted(base.iterdir()):
+                  vf = v / "_version.json"
+                  if vf.is_file():
+                      meta = json.loads(vf.read_text())
+                      if (meta.get("settings") or {}).get("table_reader"):
+                          print(v.name)
+          PY
+                )
+                if [ "${#paid_vers[@]}" -gt 0 ]; then
+                  for pv in "${paid_vers[@]}"; do
+                    aws s3 sync "s3://$R2_BUCKET/derived/structure/$pv/" "$ROOT/derived/structure/$pv/" \
+                      --exclude '*.parquet' --endpoint-url "$ENDPOINT" --only-show-errors
+                  done
+                else
+                  aws s3 sync "s3://$R2_BUCKET/derived/structure/$version/" "$ROOT/derived/structure/$version/" \
+                    --exclude '*.parquet' --endpoint-url "$ENDPOINT" --only-show-errors
+                fi
+                # Fill any works that only have an unpaid structure output (e.g. XML-only papers).
+                mapfile -t missing_struct < <(uv run python - "$ROOT" "$ROOT/index" "$PAPERS" "$SET" "$LIMIT" <<'PY'
+          import json, sys
+          from pathlib import Path
+          from kb.pipeline import cli, works as works_mod
+          from kb.pipeline.store import Store, slug
+          root, index = Path(sys.argv[1]), Path(sys.argv[2])
+          papers = sys.argv[3].split()
+          sel, limit = sys.argv[4], int(sys.argv[5])
+          store = Store(root)
+          repo = works_mod.from_repository(Path("data/works"))
+          listed = works_mod.from_index(index, repo)
+          chosen = cli.choose(listed, papers, sel == "all", sel == "gold", limit)
+          base = root / "derived/structure"
+          unpaid = []
+          if base.is_dir():
+              for v in base.iterdir():
+                  vf = v / "_version.json"
+                  if vf.is_file():
+                      meta = json.loads(vf.read_text())
+                      if not (meta.get("settings") or {}).get("table_reader"):
+                          unpaid.append((meta.get("created_at", ""), v.name))
+          unpaid.sort(reverse=True)
+          for w in chosen:
+              if store.newest("structure", w.work_id) is None:
+                  s = slug(w.work_id)
+                  for _, uv in unpaid:
+                      print(f"{uv}/{s}.json")
+          PY
+                )
+                for rel in "${missing_struct[@]}"; do
+                  uv_dir=$(dirname "$rel")
+                  mkdir -p "$ROOT/derived/structure/$uv_dir"
+                  aws s3 cp "s3://$R2_BUCKET/derived/structure/$rel" "$ROOT/derived/structure/$rel" \
+                    --endpoint-url "$ENDPOINT" --only-show-errors 2>/dev/null || true
+                done
+              else
+                aws s3 sync "s3://$R2_BUCKET/derived/$folder/" "$ROOT/derived/$folder/" \
+                  --exclude '*.parquet' --endpoint-url "$ENDPOINT" --only-show-errors
+                if [ "$stage" = extract ]; then
+                  aws s3 sync "s3://$R2_BUCKET/derived/extractions/" "$ROOT/derived/extractions/" \
+                    --exclude '*.parquet' --endpoint-url "$ENDPOINT" --only-show-errors || true
+                fi
+              fi
+            else
+              aws s3 sync "s3://$R2_BUCKET/derived/$folder/$version/" "$ROOT/derived/$folder/$version/" \
+                --exclude '*.parquet' --endpoint-url "$ENDPOINT" --only-show-errors
+              if [ "$stage" = extract ]; then
+                aws s3 sync "s3://$R2_BUCKET/derived/extractions/$version/" "$ROOT/derived/extractions/$version/" \
+                  --exclude '*.parquet' --endpoint-url "$ENDPOINT" --only-show-errors
+              fi
             fi
           done < "$RUNNER_TEMP/stages.txt"
           find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored outputs pulled:"
+          is_zero_cap=false
+          [ "${CAP_USD%.*}" = "0" ] && [ "${CAP_USD#*.}" = "$CAP_USD" ] && is_zero_cap=true
+          if [ "$is_zero_cap" = "true" ] && [ -z "$PAPERS" ] && [ "$SET" = "all" ]; then
+            case "$from_stage" in
+              read|cast|link|records|compare)
+                mapfile -t ready_ids < <(uv run python - "$ROOT" "$ROOT/index" "$LIMIT" <<'PY'
+          import sys
+          from pathlib import Path
+          from kb.pipeline import cli, works as works_mod
+          from kb.pipeline.store import Store
+          root, index, limit = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+          store = Store(root)
+          repo = works_mod.from_repository(Path("data/works"))
+          listed = works_mod.from_index(index, repo)
+          chosen = cli.choose(listed, [], True, False, limit)
+          for w in chosen:
+              if store.newest("extract", w.work_id) is not None and store.newest("structure", w.work_id) is not None:
+                  print(w.work_id)
+          PY
+                )
+                echo "works with stored extract + structure: ${#ready_ids[@]}"
+                [ "${#ready_ids[@]}" -gt 0 ] || { echo "::error::no works have stored extract + structure outputs"; exit 1; }
+                new_choice=""
+                for wid in "${ready_ids[@]}"; do new_choice="$new_choice --paper $wid"; done
+                CHOICE="${new_choice# } --index $ROOT/index"
+                ;;
+            esac
+          fi
+          echo "CHOICE=$CHOICE" >> "$GITHUB_ENV"
+          need_objects=false
+          case "$from_stage" in
+            archive|structure|extract) need_objects=true ;;
+          esac
+          [ -n "$PIPELINE_METRIC_AGENT" ] && need_objects=true
+          [ "$SET" = "gold" ] && need_objects=true
+          if [ "$need_objects" = "true" ]; then
+            # shellcheck disable=SC2086
+            uv run pipeline sources $CHOICE --keys > "$RUNNER_TEMP/keys.txt"
+            echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
+            while read -r sha key; do
+              aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
+            done < "$RUNNER_TEMP/keys.txt"
+          else
+            echo "skipping objects/ download for from=$from_stage without metric agent"
+          fi
       - name: Run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -257,15 +373,19 @@ jobs:
           extra=()
           [ "$FORCE" = "true" ] && extra+=(--force)
           # The two-step linker and the PDF table reader are paid. A run given no money links with
-          # the free matcher alone and leaves PDF tables unread.
+          # the free matcher alone and leaves PDF tables unread when starting at or before structure.
           if [ "${CAP_USD%.*}" = "0" ] && [ "${CAP_USD#*.}" = "$CAP_USD" ]; then
             if [ "$PIPELINE_LINK_MATCHER" = "resolve" ]; then
               echo "cap_usd is 0: linking with the ranked matcher alone"
               export PIPELINE_LINK_MATCHER=ranked
             fi
-            case "$PIPELINE_TABLE_READER" in
-              ""|none|ruling-lines) ;;
-              *) echo "cap_usd is 0: PDF tables are not read"; export PIPELINE_TABLE_READER= ;;
+            case "$FROM" in
+              archive|structure)
+                case "$PIPELINE_TABLE_READER" in
+                  ""|none|ruling-lines) ;;
+                  *) echo "cap_usd is 0: PDF tables are not read"; export PIPELINE_TABLE_READER= ;;
+                esac
+                ;;
             esac
           fi
           [ "$PIPELINE_TABLE_READER" = "none" ] && export PIPELINE_TABLE_READER=

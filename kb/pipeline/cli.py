@@ -114,11 +114,13 @@ def end_to_end(works: list[Work], stages: list, report: RunReport, store: Store)
     if not legacy.exists("compare/compare.py") or "records" not in report.summary:
         return None
     by_name = {s.name: s for s in stages}
+    order = [s.name for s in stages]
+    start_at = order.index(report.start) if getattr(report, "start", "") in order else 0
 
     def output(name: str, work: Work):
         stage = by_name[name]
         env = store.read(stage.folder, report.versions[name], work.work_id)
-        if env is None and name not in report.summary:
+        if env is None and (name not in report.summary or order.index(name) < start_at):
             # a stage before the one the run started from was not run: the run used its newest
             # stored output, whatever code made it, and that is the output to score
             env = store.newest(stage.folder, work.work_id)

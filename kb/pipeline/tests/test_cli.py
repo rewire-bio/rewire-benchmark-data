@@ -250,3 +250,5 @@ def test_the_score_reads_the_stored_output_of_a_stage_the_run_did_not_make(tmp_p
     # a stage the run did make is read at the run's version only
     report.summary["extract"] = {}
     assert cli.end_to_end([work], stages, report, store)["extract"] is None
+    report.start = "records"
+    assert cli.end_to_end([work], stages, report, store)["extract"].made_by == "old"
