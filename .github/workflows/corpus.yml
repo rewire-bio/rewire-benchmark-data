@@ -249,8 +249,10 @@ jobs:
           aws s3 sync "s3://$R2_BUCKET/derived/embeddings/" "$ROOT/derived/embeddings/" --exclude "*.npy" \
             --endpoint-url "$ENDPOINT" --only-show-errors
           uv run pipeline --passes reindex embed --root "$ROOT" | xargs echo "embeddings:"
-          aws s3 sync "$ROOT/derived/embeddings" "s3://$R2_BUCKET/derived/embeddings/" --exclude "*" --include "*/_index.jsonl" \
-            --endpoint-url "$ENDPOINT" --only-show-errors
+          if [ -d "$ROOT/derived/embeddings" ]; then
+            aws s3 sync "$ROOT/derived/embeddings" "s3://$R2_BUCKET/derived/embeddings/" --exclude "*" --include "*/_index.jsonl" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          fi
           uv run pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" | tee "$RUNNER_TEMP/entities.json"
           { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           aws s3 sync "$ROOT/derived/entities" "s3://$R2_BUCKET/derived/entities/" --exclude "*" --include "*.json" --include "*.jsonl" \
