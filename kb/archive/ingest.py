@@ -39,7 +39,7 @@ import program_source  # noqa: E402
 
 DOI = re.compile(rb"\b10\.\d{4,9}/[^\s\"'<>)\]\\},&]+")
 ARTICLE_HINTS = {"article-pdf", "article-xml", "article-html", "preprint"}
-PAPER_SCHEMES = {"doi", "arxiv", "pmc"}
+PAPER_SCHEMES = {"doi", "arxiv", "pmc", "acl", "pmlr"}
 
 
 def normalise(work_id: str) -> str:
@@ -52,6 +52,10 @@ def normalise(work_id: str) -> str:
         return "arxiv:" + re.sub(r"v\d+$", "", rest)
     if scheme == "pmc":
         return "pmc:" + rest.upper()
+    if scheme == "acl":
+        return "acl:" + (rest.upper() if "-" in rest and "." not in rest else rest.lower())
+    if scheme == "pmlr":
+        return "pmlr:" + rest.lower()
     if scheme in ("github", "huggingface", "url"):
         return f"{scheme}:{rest.lower()}"  # one spelling, as works_build writes it: two would share a folder
     return f"{scheme}:{rest}"

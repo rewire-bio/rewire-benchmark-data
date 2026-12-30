@@ -45,6 +45,8 @@ A work is one paper, repository or web page. Its id is `<scheme>:<rest>`, compar
 | `doi` | Lower case. A preprint's version suffix (`v2`) and an eLife version (`.2`) are dropped | `paper` | `doi:10.1038/s41467-025-64972-0` |
 | `arxiv` | New-style id, no version. A DOI under `10.48550/arxiv.` is written this way | `paper` | `arxiv:2401.01234` |
 | `pmc` | Upper-case `PMC`. Only when the paper has no DOI or arXiv id | `paper` | `pmc:PMC1234567` |
+| `acl` | ACL Anthology id (new-style lower case, legacy upper case). Only when the paper has no DOI | `paper` | `acl:2020.emnlp-main.523` |
+| `pmlr` | PMLR volume and slug, lower case. Only when the paper has no DOI | `paper` | `pmlr:v119/chen20j` |
 | `github` | `owner/name`, lower case, no `.git` | `repository` | `github:owner/name` |
 | `huggingface` | `owner/name`, lower case, with `datasets/` or `spaces/` where it applies | `repository` | `huggingface:datasets/a/b` |
 | `url` | Lower case, no `http(s)://`, no trailing `/` | `other` | `url:example.org/board` |

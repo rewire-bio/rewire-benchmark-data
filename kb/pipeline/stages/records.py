@@ -113,6 +113,8 @@ URLS = {
     "doi": "https://doi.org/{}",
     "arxiv": "https://arxiv.org/abs/{}",
     "pmc": "https://pmc.ncbi.nlm.nih.gov/articles/{}/",
+    "acl": "https://aclanthology.org/{}/",
+    "pmlr": "https://proceedings.mlr.press/{}.html",
 }
 
 

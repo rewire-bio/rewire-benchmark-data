@@ -249,7 +249,7 @@ uv run pipeline curate --papers kb/pipeline/examples/solar-cells.txt \
 
 | You give | What it is |
 |---|---|
-| `--papers` | a text file with one DOI, PMC id or arXiv id per line (`#` starts a comment) |
+| `--papers` | a text file with one DOI, PMC id, arXiv id, ACL Anthology id (`2020.emnlp-main.523`, `D18-1523`) or PMLR id (`v119/chen20j`) per line, or the address of its page there (`#` starts a comment) |
 | `--schema` | a schema file: the tables you want and, for each field, a type and a description (next section). Leave it out and one is proposed from the tables the papers print, written to `<out>/schema.json` and filled; edit that file and run again to change what is kept |
 | `--want` | with no `--schema`: what you want from the papers, in a sentence, for the proposal to follow |
 | `--no-supplements` | read the article alone. By default each paper's supplementary files are read too: spreadsheets, delimited and text files, zipped or not, and PDFs, up to 25 MB each. A PDF's tables go through the table reader, like the article's. Some papers print every table in a supplement: one of two measured gave 10 rows from the article alone and 100 with its supplements, the other 80 and 196. A supplement can list everything that was tested, thousands of rows to a table, so a supplementary table that gives more than 200 rows is left out of the database and named in the report (`--supplement-rows N` changes the limit, 0 keeps every row) |

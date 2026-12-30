@@ -155,7 +155,24 @@ def zenodo(rec: dict, get_json=net.get_json) -> list[dict]:
     return out
 
 
-ORDER = (europepmc, biorxiv, arxiv, unpaywall, openalex, zenodo)
+def page_of(rec: dict) -> str:
+    """The proceedings page of a paper asked for by its ACL Anthology or PMLR id."""
+    if rec.get("acl"):
+        return f"https://aclanthology.org/{rec['acl']}/"
+    return f"https://proceedings.mlr.press/{rec['pmlr']}.html"
+
+
+def proceedings(rec: dict, **_) -> list[dict]:
+    """The paper's PDF from the proceedings that publish it openly: the file its page names, or the usual place."""
+    for kind, via, usual in (("acl", "acl-anthology", "https://aclanthology.org/{0}.pdf"),
+                             ("pmlr", "pmlr", "https://proceedings.mlr.press/{0}/{1}.pdf")):  # fmt: skip
+        if rec.get(kind):
+            url = rec.get("pdf_url") or usual.format(rec[kind], rec[kind].rsplit("/", 1)[-1])
+            return [cand(url, "article-pdf", via, None, f"{via} {rec[kind]}; licence on {page_of(rec)}")]
+    return []
+
+
+ORDER = (europepmc, biorxiv, arxiv, proceedings, unpaywall, openalex, zenodo)
 
 
 def candidates(rec: dict, get_json=net.get_json) -> list[dict]:
