@@ -425,14 +425,23 @@ class OpenRouter:
         self.post = post or self._post
 
     def _post(self, body: dict) -> dict:  # pragma: no cover - network
-        req = urllib.request.Request(OPENROUTER, data=json.dumps(body).encode(), method="POST",
-                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+        req = urllib.request.Request(
+            OPENROUTER,
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self.key}",
+                "Content-Type": "application/json",
+                "User-Agent": "rewire-benchmark-data/1.0",
+            },
+        )
         for attempt in range(POST_TRIES):  # a dropped connection mid-reply is asked again, not the end of the paper
             try:
                 with urllib.request.urlopen(req, timeout=600) as r:
                     return json.loads(r.read())
-            except urllib.error.HTTPError:
-                raise
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", "replace")[:400]
+                raise urllib.error.HTTPError(e.url, e.code, f"{e.msg}: {detail}", e.hdrs, None) from e
             except (http.client.HTTPException, ConnectionError, TimeoutError, urllib.error.URLError):
                 if attempt == POST_TRIES - 1:
                     raise

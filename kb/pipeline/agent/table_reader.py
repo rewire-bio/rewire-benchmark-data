@@ -30,6 +30,7 @@ import json
 import os
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -87,10 +88,15 @@ def http_post(payload: dict) -> dict:  # pragma: no cover - network
         headers={
             "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}",
             "Content-Type": "application/json",
+            "User-Agent": "rewire-benchmark-data/1.0",
         },
     )
-    with urllib.request.urlopen(request, timeout=300) as response:
-        return json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:400]
+        raise urllib.error.HTTPError(error.url, error.code, f"{error.msg}: {detail}", error.hdrs, None) from error
 
 
 PLAN = "subscription:"  # Claude through this machine's Claude Code sign-in (kb/experiments/llm.py): no key, no charge
