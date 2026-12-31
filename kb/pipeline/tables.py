@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,10 @@ def _duckdb() -> Any:
     return duckdb
 
 
+def _sql_quote(value: str | Path) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 def version() -> str:
     return fingerprint([Path(__file__), Path(export.__file__)])
 
@@ -69,9 +74,11 @@ def write_parquet(path: Path, names: tuple[str, ...], rows: Rows) -> None:
     lines = path.with_name(path.name + ".rows")
     try:
         lines.write_text("".join(json.dumps({c: r[c] for c in names}) + "\n" for r in rows) or "{}\n")
-        typed = "{" + ", ".join(f"'{c}': 'varchar'" for c in names) + "}"
-        read = f"select * from read_json('{lines}', format='newline_delimited', columns={typed})"
-        db.execute(f"copy ({read}{'' if rows else ' limit 0'}) to '{path}' (format parquet, compression zstd)")
+        typed = "{" + ", ".join(f"{_sql_quote(c)}: 'varchar'" for c in names) + "}"
+        read = f"select * from read_json({_sql_quote(lines)}, format='newline_delimited', columns={typed})"
+        db.execute(
+            f"copy ({read}{'' if rows else ' limit 0'}) to {_sql_quote(path)} (format parquet, compression zstd)"
+        )
     finally:
         db.close()
         lines.unlink(missing_ok=True)
@@ -208,7 +215,7 @@ def named_files(root: Path, at: dict[str, str], db: Any) -> dict[str, list[str]]
     out = Path(root) / "derived" / "corpus" / CURRENT / at["version"] / at["input_hash"] / CURRENT_FILE
     files: dict[str, list[str]] = {}
     lists: dict[Path, dict[str, list[dict[str, Any]]]] = {}
-    for file, digest in db.execute(f"select file, sha256 from read_parquet('{out}')").fetchall():
+    for file, digest in db.execute(f"select file, sha256 from read_parquet({_sql_quote(out)})").fetchall():
         path = Path(root) / file
         if path.parent not in lists:
             lists[path.parent] = listed(path.parent)
@@ -250,12 +257,12 @@ def write_merged(root: Path) -> Path:
         files: dict[str, dict[str, Any]] = {}
         for table, paths in named_files(root, at, db).items():
             file = out / f"{table}.parquet"
-            quoted = ", ".join(f"'{p}'" for p in paths)
+            quoted = ", ".join(_sql_quote(p) for p in paths)
             db.execute(
-                f"copy (select * from read_parquet([{quoted}]) order by all) to '{file}' "
+                f"copy (select * from read_parquet([{quoted}]) order by all) to {_sql_quote(file)} "
                 "(format parquet, compression zstd)"
             )
-            rows = db.execute(f"select count(*) from read_parquet('{file}')").fetchone()[0]
+            rows = db.execute(f"select count(*) from read_parquet({_sql_quote(file)})").fetchone()[0]
             files[file.name] = {"sha256": sha256(file), "bytes": file.stat().st_size, "rows": rows, "from": len(paths)}
         db.close()
         manifest = {
@@ -361,8 +368,8 @@ def check_merged(root: Path) -> list[str]:
     if set(named) != set(merged):
         wrong.append(f"merged tables {sorted(merged)}, per-paper tables {sorted(named)}")
     for table in sorted(set(named) & set(merged)):
-        quoted = ", ".join(f"'{p}'" for p in named[table])
-        both = f"read_parquet('{merged[table]}')", f"read_parquet([{quoted}])"
+        quoted = ", ".join(_sql_quote(p) for p in named[table])
+        both = f"read_parquet({_sql_quote(merged[table])})", f"read_parquet([{quoted}])"
         try:
             differ = db.execute(
                 f"select count(*) from ((select * from {both[0]} except all select * from {both[1]}) "
@@ -381,6 +388,7 @@ class Tables:
 
     def __init__(self, root: Path):
         self.root = Path(root)
+        self._lock = threading.RLock()
         self._open: tuple[Any, Any, dict[str, int]] | None = None
 
     def _db(self) -> tuple[Any, dict[str, int]]:
@@ -392,17 +400,20 @@ class Tables:
             raise NotServed("no tables are built under this root yet: run `pipeline tables --root <root>`")
         merged = merged_files(self.root, at)
         seen = (at, merged is not None)
-        if self._open is None or self._open[0] != seen:
-            db = _duckdb().connect()
-            files = {t: [f] for t, f in merged.items()} if merged else named_files(self.root, at, db)
-            for table, paths in files.items():
-                quoted = ", ".join(f"'{p}'" for p in paths)
-                db.execute(f'create view "{table}" as select * from read_parquet([{quoted}])')
-            db.execute(f"set allowed_directories=['{self.root / 'derived'}']")
-            db.execute("set enable_external_access=false")
-            db.execute("set lock_configuration=true")
-            self._open = (seen, db, {table: len(paths) for table, paths in files.items()})
-        return self._open[1], self._open[2]
+        with self._lock:
+            if self._open is None or self._open[0] != seen:
+                if self._open is not None:
+                    self._open[1].close()
+                db = _duckdb().connect()
+                files = {t: [f] for t, f in merged.items()} if merged else named_files(self.root, at, db)
+                for table, paths in files.items():
+                    quoted = ", ".join(_sql_quote(p) for p in paths)
+                    db.execute(f'create view "{table}" as select * from read_parquet([{quoted}])')
+                db.execute(f"set allowed_directories=[{_sql_quote(self.root / 'derived')}]")
+                db.execute("set enable_external_access=false")
+                db.execute("set lock_configuration=true")
+                self._open = (seen, db, {table: len(paths) for table, paths in files.items()})
+            return self._open[1], self._open[2]
 
     def overview(self) -> dict[str, Any]:
         db, files = self._db()

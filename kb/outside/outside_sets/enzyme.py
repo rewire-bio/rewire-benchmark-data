@@ -7,6 +7,7 @@ value also matches after a standard change of unit (micromolar, molar, per minut
 Name checks on the row that carries the value: which constant it is, the substrate, and the variant
 (a wild-type row passes the variant check). Enzyme, organism and conditions are not scored.
 """
+
 import json
 import pathlib
 import re
@@ -15,27 +16,51 @@ NAME = "enzyme"
 CHECKS = ("constant", "substrate", "variant")
 FIELD_OF = {"constant": None, "substrate": "substrate", "variant": "commentary[mutant]"}
 VALUE_FIELDS = ("km", "kcat", "km_kcat")
-NUM = re.compile(r"-?\d+(?:\.\d+)?(?:\s*[x×]\s*10\s*\^?\s*[-−]?\d+|[eE][-+]?\d+)?")
+NUM = re.compile(r"-?\d+(?:\.\d+)?(?:\s*[x\u00d7]\s*10\s*\^?\s*[-\u2212]?\d+|[eE][-+]?\d+)?")
 FACTORS = (1, 1e-3, 1e3, 1 / 60, 60, 1e3 / 60, 1e-3 / 60, 1e-6, 1e6)
 RATIO = r"k\s*cat\s*/\s*k\s*m|efficiency|specificity constant"
 CONSTANT = {"km": r"\bk\s*m\b|michaelis|\b[ks]\s*0\.5\b", "kcat": r"\bk\s*cat\b|turnover", "km_kcat": RATIO}
+UNIT_FIELD = {"km": "unit_km", "kcat": "unit_kcat", "km_kcat": "unit_km_kcat"}
 
 
 def number(text):
     if text is None:
         return None
-    s = str(text).replace(",", "").replace("−", "-")
+    s = str(text).replace(",", "").replace("\u2212", "-")
     m = NUM.search(s)
     if not m:
         return None
-    t = re.sub(r"\s*[x×]\s*10\s*\^?\s*", "e", m.group())
+    t = re.sub(r"\s*[x\u00d7]\s*10\s*\^?\s*", "e", m.group())
     return float(t.replace(" ", ""))
 
 
-def same(pred, gold):
+def unit_factor(field, unit_text):
+    """Scale factor converting a printed value in `unit_text` to the key's units (mM, 1/s, 1/(mM s))."""
+    u = str(unit_text or "").strip().lower().replace("\u00b5", "u").replace("\u03bc", "u").replace(" ", "")
+    if not u:
+        return None
+    if field == "km":
+        if "nm" in u:
+            return 1e-6
+        if "um" in u:
+            return 1e-3
+        if "mm" in u:
+            return 1.0
+        if u in ("m", "mol/l", "moll-1"):
+            return 1e3
+    if field == "kcat":
+        if "min" in u:
+            return 1.0 / 60.0
+        if "s" in u:
+            return 1.0
+    return None
+
+
+def same(pred, gold, factor=None):
     if pred is None or gold is None:
         return False
-    return any(abs(pred * f - gold) <= max(abs(gold) * 2e-3, 6e-7) for f in FACTORS)
+    factors = (factor,) if factor is not None else FACTORS
+    return any(abs(pred * f - gold) <= max(abs(gold) * 2e-3, 6e-7) for f in factors)
 
 
 def compact(text):
@@ -68,8 +93,18 @@ def _targets(rows):
         for field in VALUE_FIELDS:
             n = number(f.get(field)) if (f.get(field) or "NA").upper() not in ("NA", "N/A", "ND", "") else None
             if n is not None:
-                out.append({"field": field, "number": n, "table": None,
-                            "names": {"constant": field, "substrate": f.get("substrate", ""), "variant": f.get("commentary[mutant]", "WT")}})
+                out.append(
+                    {
+                        "field": field,
+                        "number": n,
+                        "table": None,
+                        "names": {
+                            "constant": field,
+                            "substrate": f.get("substrate", ""),
+                            "variant": f.get("commentary[mutant]", "WT"),
+                        },
+                    }
+                )
     return out
 
 
@@ -90,3 +125,10 @@ def cells(row):
     if "value" in f:
         return [("value", number(f["value"]))]
     return [(k, number(f[k])) for k in VALUE_FIELDS if f.get(k)]
+
+
+def match(field, num, gold_number, row):
+    """Compare a predicted number to the key using the row's unit field when it is recognized."""
+    unit_key = UNIT_FIELD.get(field)
+    unit_val = row["fields"].get(unit_key) if unit_key else None
+    return same(num, gold_number, unit_factor(field, unit_val))

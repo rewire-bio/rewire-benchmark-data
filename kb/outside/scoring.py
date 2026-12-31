@@ -14,6 +14,7 @@ Each gold target is one number with the names that belong to it. Steps, per targ
 Precision is taken over written rows that carry a number; where the key cites tables, also over
 written rows of those tables.
 """
+
 import collections
 
 
@@ -29,6 +30,8 @@ def text_for(mod, row, check):
 def named(mod, row, field, check, g):
     """Whether the row names what the key names. A row that gives the value under the key's own
     field name passes a check that asks which field it is."""
+    if check == "effect" and row["fields"].get("effect_size"):
+        return mod.named(check, g["names"][check], row["fields"]["effect_size"])
     if mod.FIELD_OF.get(check, "") is None and field == g["field"] != "value":
         return True
     return mod.named(check, g["names"][check], text_for(mod, row, check))
@@ -43,15 +46,21 @@ def score_paper(mod, targets, rows):
     pairs = []
     for gi, g in enumerate(targets):
         for ci, (ri, field, num) in enumerate(cells):
-            if not mod.same(num, g["number"]):
+            matched = (
+                mod.match(field, num, g["number"], rows[ri]) if hasattr(mod, "match") else mod.same(num, g["number"])
+            )
+            if not matched:
                 continue
             row = rows[ri]
             raw = row.get("raw") or ""
-            rank = (written[ci] + sum(written[ci] and named(mod, row, field, c, g) for c in g["names"])
-                    + 0.5 * sum(mod.named(c, g["names"][c], raw) for c in g["names"])
-                    + 0.25 * (g.get("table") is not None and g["table"] == mod.table_no(row.get("context")))
-                    + 0.1 * (row.get("kind", "table") == "table")
-                    + 0.3 * (field != "value" and field == g["field"]))
+            rank = (
+                written[ci]
+                + sum(written[ci] and named(mod, row, field, c, g) for c in g["names"])
+                + 0.5 * sum(mod.named(c, g["names"][c], raw) for c in g["names"])
+                + 0.25 * (g.get("table") is not None and g["table"] == mod.table_no(row.get("context")))
+                + 0.1 * (row.get("kind", "table") == "table")
+                + 0.3 * (field != "value" and field == g["field"])
+            )
             pairs.append((rank, gi, ci))
     pairs.sort(key=lambda p: (-p[0], p[1], p[2]))
     got, used = {}, set()
@@ -78,7 +87,7 @@ def score_paper(mod, targets, rows):
         c["in_files"] += bool(g.get("in_files"))
         detail.append((g, hit))
     cited = {g.get("table") for g in targets} - {None}
-    for ci, (ri, field, num) in enumerate(cells):
+    for ci, (ri, _field, num) in enumerate(cells):
         row = rows[ri]
         counted = row["fate"] == "written" if "fate" in row else written[ci]
         if not counted or num is None:

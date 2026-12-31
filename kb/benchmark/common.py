@@ -1,5 +1,5 @@
-"""The paper list, a snapshot of the record store, and archived bytes from the object cache or the
-public release mirror. Kept from the removed intake benchmark for kb/gold, kb/works and kb/experiments."""
+"""The paper list, a snapshot of the record store, and archived bytes from the local object cache.
+Kept from the removed intake benchmark for kb/gold, kb/works and kb/experiments."""
 from __future__ import annotations
 
 import collections
@@ -9,8 +9,6 @@ import hashlib
 import json
 import os
 import re
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,31 +47,10 @@ def read_archive_bytes(archive_key: str, root: Path = REPO_ROOT) -> bytes | None
 
 
 def fetch_public_release_object(archive_key: str, root: Path = REPO_ROOT, timeout: int = 30) -> bool:
-    """Download a public release asset into the local archive cache and verify SHA-256."""
-    if read_archive_bytes(archive_key, root) is not None:
-        return True
-    url = (
-        "https://github.com/rewire-bio/rewire-benchmark-data/releases/download/"
-        f"archive/objects-{archive_key[0]}/{archive_key}.gz"
-    )
-    req = urllib.request.Request(url, headers={"User-Agent": "rewire-benchmark-data/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            gz_bytes = resp.read()
-    except Exception:
-        return False
-    try:
-        raw = gzip.decompress(gz_bytes)
-    except Exception:
-        return False
-    if sha256_bytes(raw) != archive_key:
-        return False
-    dest = cached_object_path(archive_key, root)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_bytes(gzip.compress(raw, compresslevel=9))
-    tmp.replace(dest)
-    return True
+    """Check whether an object is present in the local archive cache (private archive objects are
+    never downloaded from public GitHub Releases; see specification rule L3)."""
+    del timeout
+    return read_archive_bytes(archive_key, root) is not None
 
 
 def load_archive_index(root: Path = REPO_ROOT) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:

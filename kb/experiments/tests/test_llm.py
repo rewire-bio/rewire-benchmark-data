@@ -604,3 +604,11 @@ def test_a_second_line_of_headings_starts_a_new_table():
     for mid in (row("Large", "n.a.", "n.a."), row("Again", "EF (SFT)", "Other")):
         five = {**table, "rows": [table["rows"][0], table["rows"][1], mid, table["rows"][3], table["rows"][4]]}
         assert pdf_table_pages.stacked(five) == [five]
+
+
+def test_remember_evicts_when_full():
+    mapping = {}
+    for i in range(llm._TAG_LIMIT + 3):
+        llm._remember(mapping, f"k{i}", f"v{i}")
+    assert len(mapping) == llm._TAG_LIMIT
+    assert "k0" not in mapping and f"k{llm._TAG_LIMIT + 2}" in mapping

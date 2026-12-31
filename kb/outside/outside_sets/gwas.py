@@ -5,6 +5,7 @@ beta, compared as printed, ignoring direction; an odds ratio also matches its re
 Trait, mapped gene and ontology ids are not scored yet. The catalogue keeps only the lead variants
 that pass its rule, so precision is a weak floor here.
 """
+
 import json
 import math
 import pathlib
@@ -14,7 +15,7 @@ NAME = "gwas"
 CHECKS = ("p_value", "effect")
 FIELD_OF = {"p_value": "p_value", "effect": None}
 RS = re.compile(r"\brs\d{3,}\b", re.I)
-PVAL = re.compile(r"(\d+(?:\.\d+)?)\s*(?:[x×*·]\s*10\s*\^?\s*|e)\s*\(?\s*([-−–])\s*(\d+)", re.I)
+PVAL = re.compile(r"(\d+(?:\.\d+)?)\s*(?:[x\u00d7*\u00b7]\s*10\s*\^?\s*|e)\s*\(?\s*([-\u2212\u2013])\s*(\d+)", re.I)
 NUM = re.compile(r"\d+\.\d+|\d+")
 
 
@@ -34,8 +35,31 @@ def pvalues(text):
         if not v:
             continue
         e = math.floor(math.log10(v))
-        out.append((v / 10 ** e, e))
+        out.append((v / 10**e, e))
     return out
+
+
+def effect_matches(gold_value, text):
+    """Whether a printed number in `text` matches `gold_value` (or its reciprocal) at its decimals."""
+    if gold_value is None:
+        return True
+    cleaned = re.sub(r"[{}^$\\]|</?sup>", "", str(text).replace(",", ""))
+    for t in NUM.findall(cleaned):
+        dec = len(t.split(".")[1]) if "." in t else 0
+        x = float(t)
+        if x == 0:
+            continue
+        if dec == 0:
+            if x == gold_value or (gold_value >= 2 and round(1.0 / x) == gold_value):
+                return True
+            continue
+        candidates = (gold_value, 1 / gold_value) if gold_value else (gold_value,)
+        for g in candidates:
+            if dec == 1 and abs(g - 1.0) < 0.2 and g != gold_value:
+                continue
+            if abs(round(g, dec) - x) < 1e-12 or abs(math.floor(g * 10**dec) / 10**dec - x) < 1e-12:
+                return True
+    return False
 
 
 def named(check, gold_value, text):
@@ -48,17 +72,7 @@ def named(check, gold_value, text):
             if (pe == e and (round(pm) == m or math.floor(pm) == m)) or (pe == e - 1 and round(pm) == 10 and m == 1):
                 return True
         return False
-    if gold_value is None:
-        return True
-    for t in NUM.findall(text):
-        dec = len(t.split(".")[1]) if "." in t else 0
-        x = float(t)
-        if x == 0 or (dec == 0 and gold_value != x):
-            continue
-        for g in (gold_value, 1 / gold_value if gold_value else None):
-            if g is not None and (abs(round(g, dec) - x) < 1e-12 or abs(math.floor(g * 10 ** dec) / 10 ** dec - x) < 1e-12) and dec >= 2:
-                return True
-    return False
+    return effect_matches(gold_value, text)
 
 
 def _targets(rows):
@@ -69,17 +83,31 @@ def _targets(rows):
         if eff in (None, "") and r.get("beta"):
             m = NUM.search(str(r["beta"]))
             eff = m.group() if m else None
-        out.append({"field": "rsid", "number": ids[0].lower() if ids and ids[0] else None, "table": None,
-                    "names": {"p_value": (r.get("pvalue_mantissa"), r.get("pvalue_exponent")), "effect": float(eff) if eff not in (None, "") else None}})
+        out.append(
+            {
+                "field": "rsid",
+                "number": ids[0].lower() if ids and ids[0] else None,
+                "table": None,
+                "names": {
+                    "p_value": (r.get("pvalue_mantissa"), r.get("pvalue_exponent")),
+                    "effect": float(eff) if eff not in (None, "") else None,
+                },
+            }
+        )
     return out
 
 
 def gold(folder, paper):
-    """Each target is marked in_files when its variant id is printed in the article given to the
-    method; the rest of the catalogue's rows come from supplementary files."""
+    """Each target is marked in_files when its variant id is printed in the article files given to
+    the method; the rest of the catalogue's rows come from supplementary files."""
     out = _targets(json.loads(pathlib.Path(folder, "gold", f"{paper}.json").read_text()))
-    article = pathlib.Path(folder, "papers", paper, "article.xml")
-    text = article.read_text(errors="replace").lower() if article.exists() else ""
+    paper_dir = pathlib.Path(folder, "papers", paper)
+    parts = []
+    for name in ("article.xml", "article.html", "article.txt", "article.md"):
+        candidate = paper_dir / name
+        if candidate.is_file():
+            parts.append(candidate.read_text(errors="replace").lower())
+    text = "\n".join(parts)
     for g in out:
         g["in_files"] = bool(g["number"]) and g["number"] in text
     return out
@@ -98,16 +126,28 @@ def prepare(rows):
         if "value" not in f or f.get("rsid"):
             out.append(row)
             continue
-        text = " ; ".join(str(t) for t in (f.get("value"), row.get("raw"), *(v for k, v in f.items() if k != "value")) if t)
+        vals = (f.get("value"), row.get("raw"), *(v for k, v in f.items() if k != "value"))
+        text = " ; ".join(str(t) for t in vals if t)
         ids = sorted({m.lower() for m in RS.findall(text)})
         for rsid in ids[:1] if len(ids) == 1 else []:
             key = (rsid, row.get("context") or row.get("caption"), row.get("stage", "written"))
-            g = groups.setdefault(key, {"table": "associations", "fields": {"rsid": rsid}, "stage": key[2], "labels": "",
-                                        "context": row.get("context"), "kind": row.get("kind", "table"), "fate": row.get("fate")})
+            g = groups.setdefault(
+                key,
+                {
+                    "table": "associations",
+                    "fields": {"rsid": rsid},
+                    "stage": key[2],
+                    "labels": "",
+                    "context": row.get("context"),
+                    "kind": row.get("kind", "table"),
+                    "fate": row.get("fate"),
+                },
+            )
             g["labels"] += " ; " + str(f.get("value")) + " | " + " ".join(str(v) for k, v in f.items() if k != "value")
     return out + list(groups.values())
 
 
 def cells(row):
-    ids = RS.findall(str(row["fields"].get("rsid") or "")) or ([str(row["fields"]["rsid"])] if row["fields"].get("rsid") else [])
+    rsid = row["fields"].get("rsid")
+    ids = RS.findall(str(rsid or "")) or ([str(rsid)] if rsid else [])
     return [("rsid", i.lower()) for i in ids]

@@ -250,7 +250,9 @@ def same_names(root: Path, printed: dict[str, set[str]]) -> Iterator[tuple[str, 
 
 
 def corpus_same_rows(root: Path) -> Iterator[tuple[str, str, str, str]]:
-    """Rows of `corpus_same`: (key, kind, entity, why) from prebuilt `same` and `groups` passes."""
+    """Rows of `corpus_same`: (key, kind, entity, why) from prebuilt `same` and `groups` passes.
+    Pairwise `same` edges are closed transitively per family via union-find so every member of an
+    equivalence class points to one deterministic canonical representative."""
     from kb.pipeline import corpus_pass
 
     seen: set[tuple[str, str]] = set()
@@ -258,14 +260,49 @@ def corpus_same_rows(root: Path) -> Iterator[tuple[str, str, str, str]]:
     if same_dir is not None and (same_dir / corpus_pass.SAME_FILE).is_file():
         conn = sqlite3.connect(":memory:")
         conn.deserialize(corpus_pass.read(same_dir, corpus_pass.SAME_FILE))
-        for a, _b, b_name, family, cosine, spelling, noun in conn.execute(
+        parent: dict[tuple[str, str], tuple[str, str]] = {}
+        display: dict[tuple[str, str], str] = {}
+        degree: dict[tuple[str, str], int] = {}
+        reason: dict[tuple[str, str], str] = {}
+
+        def find(node: tuple[str, str]) -> tuple[str, str]:
+            while parent.get(node, node) != node:
+                parent[node] = parent.get(parent[node], parent[node])
+                node = parent[node]
+            return node
+
+        rows = conn.execute(
             "select a, b, b_name, family, cosine, spelling, noun from pair where same = 1 order by a, b"
-        ):
-            why = f"noun_rule; cos={cosine}; fuzz={spelling}" if noun else f"cos={cosine}; fuzz={spelling}"
-            if (a, family) not in seen:
-                seen.add((a, family))
-                yield a, family, b_name, why
+        ).fetchall()
         conn.close()
+        for a, b, b_name, family, cosine, spelling, noun in rows:
+            why = f"noun_rule; cos={cosine}; fuzz={spelling}" if noun else f"cos={cosine}; fuzz={spelling}"
+            na, nb = (a, family), (b, family)
+            parent.setdefault(na, na)
+            parent.setdefault(nb, nb)
+            degree[na] = degree.get(na, 0) + 1
+            degree[nb] = degree.get(nb, 0) + 1
+            display.setdefault(nb, b_name)
+            reason.setdefault(na, why)
+            ra, rb = find(na), find(nb)
+            if ra != rb:
+                parent[ra] = rb
+        components: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        for node in parent:
+            components.setdefault(find(node), []).append(node)
+        for members in sorted(components.values()):
+            members.sort()
+            canon_node = min(
+                (m for m in members if m in display),
+                key=lambda m: (-degree.get(m, 0), display[m], m[0]),
+            )
+            canon_name = display[canon_node]
+            for key, family in members:
+                if (key, family) == canon_node:
+                    continue
+                if (key, family) not in seen:
+                    seen.add((key, family))
+                    yield key, family, canon_name, reason.get((key, family), "")
     groups_dir = corpus_pass.current(root, corpus_pass.GROUPS)
     if groups_dir is not None and (groups_dir / corpus_pass.GROUPS_FILE).is_file():
         conn = sqlite3.connect(":memory:")

@@ -192,7 +192,7 @@ jobs:
           [[ "$LIMIT" =~ ^[0-9]{1,4}$ ]] || { echo "::error::limit must be 0 to 9999"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
           for s in "$FROM" "$TO"; do
-            [[ "$s" =~ ^(archive|file|structure|extract|intake|link|records|write|build|compare)$ ]] || { echo "::error::unknown stage $s"; exit 1; }
+            [[ "$s" =~ ^(archive|file|structure|mentions|extract|rows|read|cast|intake|link|records|write|build|compare|embed)$ ]] || { echo "::error::unknown stage $s"; exit 1; }
           done
           [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && [ -z "$PAPERS" ] && { echo "no papers named; nothing to do"; exit 1; }
           for p in $PAPERS; do
@@ -354,6 +354,7 @@ jobs:
           esac
           [ -n "$PIPELINE_METRIC_AGENT" ] && need_objects=true
           [ "$SET" = "gold" ] && need_objects=true
+          [ -n "$PAPERS" ] && need_objects=true
           if [ "$need_objects" = "true" ]; then
             # shellcheck disable=SC2086
             uv run pipeline sources $CHOICE --keys > "$RUNNER_TEMP/keys.txt"

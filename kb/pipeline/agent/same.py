@@ -16,7 +16,9 @@ once. The pairs said to be the same are closed into groups. The groups are propo
 from __future__ import annotations
 
 import hashlib
+import http.client
 import re
+import urllib.error
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -137,10 +139,19 @@ def known_names(kinds: Kinds, knowledge: Any) -> tuple[dict[str, dict[str, str]]
     keys: dict[str, dict[str, str]] = {}
     said: dict[str, list[str]] = {}
     for kind, listed in sorted(kinds.items()) if knowledge else []:
+        unreachable = False
         for name in sorted(n["name"] for n in listed[:NAMES]):
             try:
                 found = knowledge.call("corpus_name", {"name": name})
-            except Exception:  # a name the knowledge base does not hold, or a server that does not answer
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    continue
+                unreachable = True
+                break
+            except (urllib.error.URLError, OSError, http.client.HTTPException):
+                unreachable = True
+                break
+            except Exception:  # a name the knowledge base does not hold
                 continue
             if not found.get("key"):
                 continue
@@ -151,6 +162,8 @@ def known_names(kinds: Kinds, knowledge: Any) -> tuple[dict[str, dict[str, str]]
             parts += [f"papers spell it out as {', '.join(long)}"] if long else []
             parts += [f"also written {', '.join(other)}"] if other else []
             said[name] = [f"{name}: {'; '.join(parts)}"]
+        if unreachable:
+            break
     return keys, said
 
 

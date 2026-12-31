@@ -19,20 +19,6 @@ RAW = b"a table of results\n"
 KEY = hashlib.sha256(RAW).hexdigest()
 
 
-class Response:
-    def __init__(self, body: bytes):
-        self.body = body
-
-    def read(self) -> bytes:
-        return self.body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
 class ArchiveBytes(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -74,30 +60,10 @@ class ArchiveBytes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
             common.read_archive_bytes(KEY, self.root)
 
-    def test_a_cached_object_is_not_downloaded_again(self):
+    def test_a_cached_object_is_reported_present_and_missing_returns_false(self):
+        self.assertFalse(common.fetch_public_release_object(KEY, self.root))
         self.put(KEY, RAW)
-        with mock.patch.object(common.urllib.request, "urlopen") as urlopen:
-            self.assertTrue(common.fetch_public_release_object(KEY, self.root))
-        urlopen.assert_not_called()
-
-    def test_a_downloaded_object_is_verified_and_cached(self):
-        with mock.patch.object(common.urllib.request, "urlopen", return_value=Response(gzip.compress(RAW))) as urlopen:
-            self.assertTrue(common.fetch_public_release_object(KEY, self.root))
-        request = urlopen.call_args.args[0]
-        self.assertTrue(request.full_url.endswith(f"/archive/objects-{KEY[0]}/{KEY}.gz"))
-        self.assertEqual(common.read_archive_bytes(KEY, self.root), RAW)
-        self.assertEqual([p.name for p in common.cached_object_path(KEY, self.root).parent.iterdir()], [f"{KEY}.gz"])
-
-    def test_a_failed_download_caches_nothing(self):
-        bad = {
-            "the request fails": mock.Mock(side_effect=OSError("no network")),
-            "the body is not gzip": mock.Mock(return_value=Response(b"<html>not found</html>")),
-            "the bytes do not match the key": mock.Mock(return_value=Response(gzip.compress(b"other"))),
-        }
-        for name, urlopen in bad.items():
-            with self.subTest(name), mock.patch.object(common.urllib.request, "urlopen", urlopen):
-                self.assertFalse(common.fetch_public_release_object(KEY, self.root))
-                self.assertIsNone(common.read_archive_bytes(KEY, self.root))
+        self.assertTrue(common.fetch_public_release_object(KEY, self.root))
 
 
 def write_jsonl(path: Path, rows: list) -> None:

@@ -71,13 +71,16 @@ def entities(
                 if kind and key:
                     key, called = first.get((kind, key), (key, None))
                     entry = found.setdefault((kind, key), {"printed": Counter(), "papers": set()})
-                    entry["called"] = called
+                    if called is not None:
+                        entry["called"] = called
                     entry["printed"][value.value] += 1
                     entry["papers"].add(paper.work_id)
     for n, (_, entry) in enumerate(sorted(found.items()), 1):
         entry["id"] = n
         # the most printed spelling; of equals, the first in order
-        entry["name"] = entry.pop("called") or min(entry["printed"], key=lambda name: (-entry["printed"][name], name))
+        entry["name"] = entry.pop("called", None) or min(
+            entry["printed"], key=lambda name: (-entry["printed"][name], name)
+        )
     return found
 
 
@@ -227,6 +230,15 @@ def write(schema: Schema, papers: list[Rows], out: Path, same: Iterable[dict[str
                         for line in lines
                     ],
                 )
+    db.execute("create index entity_name_entity on entity_name (entity_id)")
+    db.execute("create index source_row on source (row_id)")
+    db.execute("create index source_file on source (file)")
+    for name, cols in columns.items():
+        db.execute(f"create index {quoted(name + '_work')} on {quoted(name)} (work_id)")
+        for field, kind in cols:
+            if kind:
+                idx = quoted(f"{name}_{field}_ent")
+                db.execute(f"create index {idx} on {quoted(name)} ({quoted(field + '_entity')})")
     db.commit()
     db.close()
     return {"papers": len(papers), "rows": row_id, "entities": len(found)}

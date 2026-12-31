@@ -7,7 +7,9 @@ on:
   pull_request:
     paths:
       - "kb/pipeline/**"
+      - "kb/outside/**"
       - "kb/archive/**"
+      - "kb/archive_agent/**"
       - "docs/spec/**"
       - "kb/extractor/**"
       - "kb/experiments/**"
@@ -16,6 +18,8 @@ on:
       - "kb/intake/**"
       - "kb/compare/**"
       - "kb/gold/**"
+      - "kb/benchmark/**"
+      - "kb/extract.py"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/pipeline-ci.yml"
@@ -24,7 +28,9 @@ on:
       - main
     paths:
       - "kb/pipeline/**"
+      - "kb/outside/**"
       - "kb/archive/**"
+      - "kb/archive_agent/**"
       - "docs/spec/**"
       - "kb/extractor/**"
       - "kb/experiments/**"
@@ -33,6 +39,8 @@ on:
       - "kb/intake/**"
       - "kb/compare/**"
       - "kb/gold/**"
+      - "kb/benchmark/**"
+      - "kb/extract.py"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/pipeline-ci.yml"

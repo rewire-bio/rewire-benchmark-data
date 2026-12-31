@@ -71,12 +71,41 @@ describe("kg/publish.ts", () => {
     answers({ exists: false });
     const run = await runScript(script, { cwd: bundle(), env: { RELEASE_TARGET_SHA: "abc" } });
     expect(run.error).toBeNull();
+    const refCall = called("gh", "api", "repos/rewire-bio/rewire-benchmark-data/git/refs")[0];
+    expect(refCall).toContain("ref=refs/tags/kg/r1");
+    expect(refCall).toContain("sha=abc");
     const create = called("gh", "release", "create")[0];
-    expect(create.slice(3, 6)).toEqual(["kg/r1", "--target", "abc"]);
+    expect(create[3]).toBe("kg/r1");
+    expect(create).not.toContain("--target");
     expect(create).toContain("public/kg/discrepancies.json");
     expect(after(create, "--notes")).toContain("5 asserted and 7 inferred statements, SHACL validated; 2 discrepancies");
     expect(run.out).toContain(`Published kg/r1: kg-r1.tar.gz (${sha("packed")}).`);
     expect(run.out).toContain("URL: https://github.com/rewire-bio/rewire-benchmark-data/releases/download/kg/r1/kg-r1.tar.gz");
+  });
+
+  it("fails when the target tag already points to another commit", async () => {
+    answers({ exists: false });
+    const prev = shell.on;
+    shell.on = (args) => {
+      if (args[0] === "gh" && args[1] === "api" && args[2].includes("/git/ref/tags/"))
+        return JSON.stringify({ object: { sha: "other" } });
+      return prev(args);
+    };
+    const run = await runScript(script, { cwd: bundle(), env: { RELEASE_TARGET_SHA: "abc" } });
+    expect(String(run.error)).toContain("already points to other, expected abc");
+  });
+
+  it("reuses an existing tag pointing to the target commit", async () => {
+    answers({ exists: false });
+    const prev = shell.on;
+    shell.on = (args) => {
+      if (args[0] === "gh" && args[1] === "api" && args[2].includes("/git/ref/tags/"))
+        return JSON.stringify({ object: { sha: "abc" } });
+      return prev(args);
+    };
+    const run = await runScript(script, { cwd: bundle(), env: { RELEASE_TARGET_SHA: "abc" } });
+    expect(run.error).toBeNull();
+    expect(called("gh", "api", "repos/rewire-bio/rewire-benchmark-data/git/refs")).toEqual([]);
   });
 
   it("creates it on the default branch when no commit is named, and counts no discrepancies when none are derived", async () => {
@@ -146,8 +175,12 @@ describe("serving/publish.ts", () => {
     const run = await runScript(script, { cwd: prepared(), env: { RELEASE_TARGET_SHA: "abc" } });
     expect(run.error).toBeNull();
     expect(pack.verified).toBe(1);
+    const refCall = called("gh", "api", "repos/rewire-bio/rewire-benchmark-data/git/refs")[0];
+    expect(refCall).toContain("ref=refs/tags/serving/r1");
+    expect(refCall).toContain("sha=abc");
     const create = called("gh", "release", "create")[0];
-    expect(create.slice(3, 6)).toEqual(["serving/r1", "--target", "abc"]);
+    expect(create[3]).toBe("serving/r1");
+    expect(create).not.toContain("--target");
     expect(create.filter((part) => part.endsWith(".gz")).map((part) => path.basename(part))).toEqual(["a.gz", "b.gz"]);
     expect(run.out).toContain("Published serving/r1: catalogue-r1.sqlite");
     expect(run.out).toContain("URL: https://github.com/rewire-bio/rewire-benchmark-data/releases/download/serving/r1/catalogue-r1.sqlite");

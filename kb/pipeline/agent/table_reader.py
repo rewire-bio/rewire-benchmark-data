@@ -37,6 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from kb.pipeline.agent import paper as paper_mod
 from kb.pipeline.structure import pdf, store
 
 ARMS = ("rules", "page", "image", "text", "pdf", "crop")
@@ -77,7 +78,7 @@ PROMPTS = {
     "pdf": PROMPT.replace(SHOWN, "You are shown a page of a scientific paper as a PDF file.")
     .replace(EXACT, "").replace("in the image", "on the page"),
 }  # fmt: skip
-RENDER = threading.Lock()
+RENDER = paper_mod.pdfium_lock()
 
 
 def http_post(payload: dict) -> dict:  # pragma: no cover - network

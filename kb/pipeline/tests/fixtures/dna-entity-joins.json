@@ -1,0 +1,661 @@
+{
+ "note": "Hand-judged by the curation thread's Claude, not by an answer key. Pairs are within-group pairs of the joined names. 12 DNA language model papers, ml-results schema.",
+ "pairs": [
+  {
+   "kind": "dataset",
+   "a": "(disease)",
+   "b": "Variant effects (disease)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "(disease)",
+   "b": "disease variant effect prediction dataset",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "(expression)",
+   "b": "Variant effects (expression)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "(expression)",
+   "b": "expression variant effect pre- diction dataset",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "0",
+   "b": "Transcription Factor Prediction (Mouse), 0",
+   "judged": "doubtful",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "ACCEPTOR",
+   "b": "Acceptors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "ACCEPTOR",
+   "b": "Spliceacceptor",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "ACCEPTOR",
+   "b": "Splicing, Acceptors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Acceptors",
+   "b": "Spliceacceptor",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Acceptors",
+   "b": "Splicing, Acceptors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "All",
+   "b": "Splicesiteall",
+   "judged": "doubtful",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "All",
+   "b": "Splicing, All",
+   "judged": "doubtful",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "CODING VS. INTERGENOMIC",
+   "b": "Demo, Coding VS. Intergenomic",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "CODING VS. INTERGENOMIC",
+   "b": "Genomic Benchmarks, Coding vs. Intergenomic",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Chromatin accessibility",
+   "b": "accessibility",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Chromatin profiles, H2AFZ",
+   "b": "H2AFZ",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Chromatin profiles, H3K27ac",
+   "b": "H3K27ac",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Chromatin profiles, H3K27me3",
+   "b": "H3K27me3",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Core Promoter Detection, tata",
+   "b": "Promoter Detection, tata",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "DONOR",
+   "b": "Donors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "DONOR",
+   "b": "Splicedonor",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "DONOR",
+   "b": "Splicing, Donors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Demo, Coding VS. Intergenomic",
+   "b": "Genomic Benchmarks, Coding vs. Intergenomic",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Demo, Human VS. Worm",
+   "b": "Genomic Benchmarks, Human vs. Worm",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Donors",
+   "b": "Splicedonor",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Donors",
+   "b": "Splicing, Donors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "ENHANCER TYPES",
+   "b": "Enhancers(types)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "ENHANCER TYPES",
+   "b": "Enhancertype",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Enhancers",
+   "b": "enhancer",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Enhancers(types)",
+   "b": "Enhancertype",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Drosophila Enhancers Stark",
+   "b": "drosophila, Enhancers",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Enhancer Ensembl",
+   "b": "Genomic Benchmarks, Human Enhancers Ensembl",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Enhancer Ensembl",
+   "b": "Human, Enhancer Ensembl",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Enhancers Cohn",
+   "b": "Human, Enhancers Cohn",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Enhancers Ensembl",
+   "b": "Human, Enhancer Ensembl",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Ensembl Regulatory",
+   "b": "Genomic Benchmarks, Human Regulatory",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Ensembl Regulatory",
+   "b": "Human, Regulatory",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human OCR Ensembl",
+   "b": "Human, OCR Ensembl",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human Regulatory",
+   "b": "Human, Regulatory",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Human non-TATA Promoters",
+   "b": "Human, Nontata Promoters",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Mouse Enhancers",
+   "b": "Genomic Benchmarks, Mouse Enhancers Ensembl",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Mouse Enhancers",
+   "b": "Mouse, Enhancers",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Genomic Benchmarks, Mouse Enhancers Ensembl",
+   "b": "Mouse, Enhancers",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "NONTATA",
+   "b": "NoTATA",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Spliceacceptor",
+   "b": "Splicing, Acceptors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Splicedonor",
+   "b": "Splicing, Donors",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Splicesiteall",
+   "b": "Splicing, All",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Urothelia",
+   "b": "Urothelia UT189",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Variant effects (disease)",
+   "b": "disease variant effect prediction dataset",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "dataset",
+   "a": "Variant effects (expression)",
+   "b": "expression variant effect pre- diction dataset",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "DNABERT(6-mer)",
+   "b": "Dnabert_6",
+   "judged": "right",
+   "without_store": true,
+   "with_store": false
+  },
+  {
+   "kind": "method",
+   "a": "DNABERT-2",
+   "b": "DNABERT-2 (117M)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "Enformer",
+   "b": "Enformer (252M)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "GENERATOR-EUKARYOTE-1.2B",
+   "b": "GENERator-1B",
+   "judged": "right",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "GENERATOR-EUKARYOTE-3B",
+   "b": "GENERator-3B",
+   "judged": "right",
+   "without_store": true,
+   "with_store": false
+  },
+  {
+   "kind": "method",
+   "a": "HYENADNA-LARGE-1M",
+   "b": "HyenaDNAlarge",
+   "judged": "right",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "Mamba",
+   "b": "Mamba (468k)",
+   "judged": "doubtful",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-1000G",
+   "b": "NT-1000G (2.5B)",
+   "judged": "doubtful",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-1000G",
+   "b": "NT-2.5b-1000g",
+   "judged": "doubtful",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-1000G (2.5B)",
+   "b": "NT-2.5b-1000g",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-1000G (500M)",
+   "b": "NT-500M-1000g",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-2.5B-Multi",
+   "b": "NT-MS",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-2.5B-Multi",
+   "b": "NT-Multispecies (2.5B)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-2.5B-Multi",
+   "b": "NT-multi-2.5B",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-H",
+   "b": "NT-HumanRef (500M)",
+   "judged": "right",
+   "without_store": false,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-MS",
+   "b": "NT-Multispecies (2.5B)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-MS",
+   "b": "NT-multi-2.5B",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "NT-Multispecies (2.5B)",
+   "b": "NT-multi-2.5B",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "SPACE w/o dec",
+   "b": "SPACE w/o decoder",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "SPACE w/o dec w/ MLP",
+   "b": "SPACE w/o decoder w/ MLP",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "SPACE w/o enc",
+   "b": "SPACE w/o encoder",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "SPACE w/o enc and species emb",
+   "b": "SPACE w/o encoder and species emb",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "SPACE w/o enc and species emb",
+   "b": "SPACE w/o encoder w/o species emb",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "method",
+   "a": "SPACE w/o encoder and species emb",
+   "b": "SPACE w/o encoder w/o species emb",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "metric",
+   "a": "AUC",
+   "b": "AUROC",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "metric",
+   "a": "F1",
+   "b": "F1-score",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "metric",
+   "a": "MCC",
+   "b": "Matthews correlation coefficients (MCC)",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "metric",
+   "a": "Pearson correlation",
+   "b": "Pearson correlations",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "task",
+   "a": "Chromatin accessibility",
+   "b": "accessibility",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "task",
+   "a": "CpG methylation",
+   "b": "Methylation",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "task",
+   "a": "Histone modification",
+   "b": "modification",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  },
+  {
+   "kind": "task",
+   "a": "VEP",
+   "b": "variant effect prediction",
+   "judged": "right",
+   "without_store": true,
+   "with_store": true
+  }
+ ]
+}
