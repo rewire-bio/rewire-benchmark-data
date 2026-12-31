@@ -60,6 +60,7 @@ jobs:
           # No owner or repositories: the token is scoped to the repository this runs in,
           # so it keeps working if the store moves to another repository.
           permission-contents: write
+          permission-workflows: write
       - uses: actions/checkout@v4
         with:
           ref: main
