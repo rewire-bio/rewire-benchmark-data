@@ -1,13 +1,18 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-30T10:05:57.000Z",
-  "source_revision": "4d0fde6226943f5984389dc7091422f6d4682473",
+  "released_at": "2026-12-31T13:20:54.000Z",
+  "source_revision": "fc9b577bd72b867d627cdc5bff0b59e593e7e2fb",
   "changelog": [
-    "Read tables stacked in one sheet each under its own header (#997)",
-    "File JATS without an XML declaration as article XML; name three later versions as defaults (#1002)",
-    "Let a run of agreeing answers stand, not only the first ones (#1001)",
-    "Fetch a repository's files side by side for the workspace (#1003)",
-    "Say that a later preprint version is the default and that a corrected article takes its format (#1004)",
-    "Fix scorer integrity, engine bugs, CSV crashes, and add DeepSeek routing (#1008)"
+    "Take the latest version an address names as the default (closes gap G20) (#1005)",
+    "Corpus passes: write the embeddings index from every job's outputs (#1006)",
+    "Write the knowledge graph tables of a curate run (#1000)",
+    "Read two tables stacked in one PDF frame as two tables (#1009)",
+    "Whole-corpus same_names (G18), export SQLite indexes, G16 locators, G19 parity, link improvements (#1010)",
+    "Take ACL Anthology and PMLR ids as paper requests (#999)",
+    "Log OpenRouter HTTP error bodies, add User-Agent, and add extracted SQLite export workflow (#1011)",
+    "Fix --from stage reuse in pipeline.yml and end_to_end scoring in cli.py (#1012)",
+    "Fix pipeline.yml works path, legacy.file thread race, and readings.seated slowdown (#1013)",
+    "Install fastembed in corpus.yml count job and add count_only input (#1014)",
+    "Fix kg-release 403, harden outside scorers and pipeline concurrency, tidy packaging and docs (#1016)"
   ]
 }
