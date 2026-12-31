@@ -4,6 +4,7 @@ usage: adapt_pipeline.py <set name> <pipeline root> <predictions dir>
 One row per extracted value, in extraction order, marked "written" when the records stage wrote a
 result for it. Works for any set: the value goes in fields.value and the printed labels in "labels".
 """
+
 import glob
 import json
 import pathlib
@@ -30,9 +31,16 @@ def rows(root, set_name, paper):
     for v in ext["records"]:
         fate = fates.get(v["pred_id"]) or {}
         res = records.get(fate.get("result") or "")
-        row = {"table": "results", "fields": {"value": v["value"]}, "stage": "extracted", "fate": fate.get("fate", "no records stage"),
-               "raw": " ; ".join([*v.get("labels", []), v.get("metric") or "", v.get("dataset") or ""]),
-               "context": v.get("context"), "kind": v["kind"], "caption": v.get("caption")}
+        row = {
+            "table": "results",
+            "fields": {"value": v["value"]},
+            "stage": "extracted",
+            "fate": fate.get("fate", "no records stage"),
+            "raw": " ; ".join([*v.get("labels", []), v.get("metric") or "", v.get("dataset") or ""]),
+            "context": v.get("context"),
+            "kind": v["kind"],
+            "caption": v.get("caption"),
+        }
         if res:
             a = res["attributes"]
             loc = a.get("locator") or {}
@@ -57,7 +65,7 @@ def main(argv=None):
     dest.mkdir(parents=True, exist_ok=True)
     n = 0
     found = glob.glob(f"{root}/derived/extract/*/{set_name}_*.json")
-    for paper in sorted({pathlib.Path(f).name[len(set_name) + 1:].rsplit("-", 1)[0] for f in found}):
+    for paper in sorted({pathlib.Path(f).name[len(set_name) + 1 :].rsplit("-", 1)[0] for f in found}):
         r = rows(root, set_name, paper)
         if r is not None:
             (dest / f"{paper}.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in r))

@@ -68,7 +68,18 @@ if (exists) {
       `https://github.com/${repository}/releases/download/${tag}/${name}`,
     "```",
   ].join("\n");
-  gh("release", "create", tag, ...(process.env.RELEASE_TARGET_SHA ? ["--target", process.env.RELEASE_TARGET_SHA] : []), archive, manifestFile, discrepanciesFile, "--repo", repository,
+  const target = process.env.RELEASE_TARGET_SHA;
+  if (target) {
+    let existing = "";
+    try {
+      existing = JSON.parse(gh("api", `repos/${repository}/git/ref/tags/${tag}`)).object?.sha ?? "";
+    } catch {}
+    if (existing && existing !== target)
+      throw new Error(`Tag ${tag} already points to ${existing}, expected ${target}`);
+    if (!existing)
+      gh("api", `repos/${repository}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${target}`);
+  }
+  gh("release", "create", tag, archive, manifestFile, discrepanciesFile, "--repo", repository,
     "--title", `Knowledge graph ${manifest.release_id}`, "--notes", notes);
   console.log(`Published ${tag}: ${name} (${built}).`);
 }

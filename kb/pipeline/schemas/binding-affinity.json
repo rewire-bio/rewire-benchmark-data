@@ -1,0 +1,44 @@
+{
+ "name": "protein-ligand-binding-affinity-prediction",
+ "description": "Performance scores of methods that predict protein-ligand binding affinity, reported per method, test set and metric.",
+ "tables": {
+  "affinity_prediction_scores": {
+   "description": "One row is the score of one method on one test set for one metric (as printed in a results table). Rows differ by method, test set, metric and training or protocol condition.",
+   "fields": {
+    "method": {
+     "type": "name",
+     "description": "Name of the prediction method, scoring function or model, e.g. 'AutoDock Vina', 'KDEEP', 'AlphaFold3', 'PMF + MACCSKeys (LASSO)'.",
+     "required": true
+    },
+    "test_set": {
+     "type": "name",
+     "description": "Name of the test or benchmark data set the method was evaluated on, e.g. 'CASF-2016 core set', 'PDBbind v2013 core set', 'MERS-CoV Mpro', 'kinases'. Often stated in the caption or text rather than in a column.",
+     "required": true
+    },
+    "metric": {
+     "type": "name",
+     "description": "Name of the performance metric, e.g. 'Pearson R', 'RMSE', 'MAE', 'Spearman', 'Kendall tau', 'predictive index', 'MSE', 'R2'.",
+     "required": true
+    },
+    "score": {
+     "type": "number",
+     "description": "Value of the metric as printed, without the \u00b1 part.",
+     "required": true
+    },
+    "score_unit": {
+     "description": "Unit of the score if it has one, e.g. 'kcal/mol', 'pKd', 'ln(Kd/Ki)'. Empty for unitless metrics such as correlations."
+    },
+    "score_error": {
+     "type": "number",
+     "description": "Uncertainty printed after \u00b1 for the score, e.g. standard deviation or confidence interval half-width."
+    },
+    "training_set": {
+     "description": "Data set the method was trained on, e.g. 'PDBbind2016 refined set', 'BindingDB pretrained'. Often given in the text."
+    },
+    "condition": {
+     "description": "Other setting that distinguishes rows, such as learning rate, feature group, model variant (atomic or composite), pose generation protocol, or target protein."
+    }
+   }
+  }
+ }
+}

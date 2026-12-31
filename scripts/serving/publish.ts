@@ -71,7 +71,18 @@ if (exists) {
 } else if (check) {
   throw new Error(`${tag} is not published`);
 } else {
-  gh("release", "create", tag, ...(process.env.RELEASE_TARGET_SHA ? ["--target", process.env.RELEASE_TARGET_SHA] : []), file, path.join("public/serving", receiptFile),
+  const target = process.env.RELEASE_TARGET_SHA;
+  if (target) {
+    let existing = "";
+    try {
+      existing = JSON.parse(gh("api", `repos/${repository}/git/ref/tags/${tag}`)).object?.sha ?? "";
+    } catch {}
+    if (existing && existing !== target)
+      throw new Error(`Tag ${tag} already points to ${existing}, expected ${target}`);
+    if (!existing)
+      gh("api", `repos/${repository}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${target}`);
+  }
+  gh("release", "create", tag, file, path.join("public/serving", receiptFile),
     ...staged(assets.map(({ name }) => name)), "--repo", repository,
     "--title", `Prepared release ${receipt.release_id}`,
     "--notes", `Prepared serving file and website files for release ${receipt.release_id}.\n\nsha256: ${receipt.sha256}\nserving contract: ${receipt.serving_contract_version}\ngenerator: ${receipt.generator_sha256}\nwebsite files: ${assets.length}, listed with their SHA-256 in website/manifest.json at the tagged commit`);

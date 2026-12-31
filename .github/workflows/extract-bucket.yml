@@ -92,7 +92,6 @@ jobs:
             --limit "$LIMIT" --list-sources "$RUNNER_TEMP/sources.txt"
       - name: Pull the papers' files
         run: |
-          npx tsx scripts/archive/cli.ts pull --from release --sources-from "$RUNNER_TEMP/sources.txt" --quiet
           npx tsx scripts/archive/cli.ts pull --from r2 --sources-from "$RUNNER_TEMP/sources.txt" --quiet
       - name: Extract
         env:

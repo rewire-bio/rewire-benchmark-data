@@ -140,6 +140,7 @@ jobs:
           for f in works.jsonl files.jsonl; do
             aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
           done
+          aws s3 cp "s3://$R2_BUCKET/index/merged.jsonl" "$ROOT/index/merged.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors || true
           uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
           echo "STRUCTURE=derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")" >> "$GITHUB_ENV"
           echo "MENTIONS=derived/mentions/$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")" >> "$GITHUB_ENV"
@@ -192,7 +193,9 @@ jobs:
                   --endpoint-url "$ENDPOINT" --only-show-errors || true
               done
             done ) &
-          trap 'kill $!' EXIT
+          sync_pid=$!
+          stop_sync() { kill "$sync_pid" 2>/dev/null || true; wait "$sync_pid" 2>/dev/null || true; }
+          trap stop_sync EXIT
           # The corpus first, for every paper that lacks it; then the passes. One paper at a time:
           # two at once ran two runners out of memory.
           # shellcheck disable=SC2086
@@ -209,6 +212,8 @@ jobs:
             uv run --no-sync pipeline --passes run $CHOICE $VECTORS --objects "$ROOT/objects" --from embed --to embed --cap-usd 0 --workers 1 \
               --summary "$RUNNER_TEMP/vectors.md"
           fi
+          stop_sync
+          trap - EXIT
       - name: Report
         if: always()
         run: |
@@ -226,7 +231,7 @@ jobs:
 
   count:
     needs: run
-    if: always()
+    if: ${{ !cancelled() && (needs.run.result == 'success' || inputs.count_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

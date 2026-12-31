@@ -4,7 +4,7 @@ Reviewed benchmark results for omics and molecular models, the source evidence b
 
 Every release also checks the evidence against itself: where one study ranks or scores models differently from the other studies of the same models, the release flags it as a discrepancy and publishes what we are doing to resolve it. See [Discrepancies between studies](#discrepancies-between-studies).
 
-The website and API that display this data live in [rewire-database](https://github.com/rewire-bio/rewire-database). Benchmark execution lives in [rewire-benchmarks](https://github.com/rewire-bio/rewire-benchmarks). This repository is public and holds no credentials or private submissions.
+The website, API and hosted MCP server that display this data live in [rewire-database](https://github.com/rewire-bio/rewire-database) ([benchmarks.rewirebio.io](https://benchmarks.rewirebio.io/)). Benchmark execution lives in [rewire-benchmarks](https://github.com/rewire-bio/rewire-benchmarks). Articles live in [rewire.it](https://github.com/rewire-bio/rewire.it) ([rewirebio.io/blog/](https://rewirebio.io/blog/)), and the apex landing page lives in [rewirebio-site](https://github.com/rewire-bio/rewirebio-site) ([rewirebio.io](https://rewirebio.io/)). Companion MCP servers live in [rdf-kg-mcp](https://github.com/rewire-bio/rdf-kg-mcp) and [genomics-mcp](https://github.com/rewire-bio/genomics-mcp). This repository is public and holds no credentials or private submissions.
 
 **Start with [docs/knowledge-base.md](docs/knowledge-base.md)**: how a fact gets from a paper into the records, onto the website and into the knowledge graph, in plain terms. [docs/scorecard.md](docs/scorecard.md) shows how complete each kind of record is.
 
@@ -55,13 +55,25 @@ data/
     release-config.json                released_at for the current release
   benchmark-literature/                paper-reported results table (see its README)
   research/                            research investigation inputs (see its README)
-docs/                                  procedures and dated reviews
+docs/                                  procedures, specifications (docs/spec/) and dated reviews
+kb/
+  pipeline/                            paper-to-records pipeline (archive, structure, mentions, extract/rows, read, cast, link, records, compare), curate CLI, corpus passes (names, groups, same), Parquet tables and SQLite exporter (export.py)
+  outside/                             external benchmark evaluation suite (MetaLead, Enzyme kinetics, GWAS Catalog) and aggregate RESULTS.md
+  archive/, archive_agent/             OCFL archive reader, inbox writer and open-source paper fetcher
+  gold/, extractor/, experiments/, linking/, intake/, compare/, works/, benchmark/   stage implementations wrapped by kb/pipeline
+  schemas/ (under kb/pipeline/)        curation schemas (solar-cells, binding-affinity, ml-results, enzyme-kinetics, gwas-associations)
 scripts/omics/                         record store, extraction, acquisition, audit and release code
 shared/omics/                          record validation, query engine and prepared-file reader, mirrored by the website
 lib/                                   rendering helpers shared with the website
 maintenance/                           refresh schedule, attempt records and reports
 website/                               manifest of the packaged inputs pinned by the website (files/ is build output)
 ```
+
+Three immutable GitHub release streams are published from this repository:
+
+- `serving/<id>`: the prepared SQLite database (`catalogue-<id>.sqlite`), receipt and website assets served at `benchmarks.rewirebio.io`.
+- `kg/<id>`: the RDF knowledge-graph bundle (`kg-<id>.tar.gz`), manifest and `discrepancies.json` consumed by [rdf-kg-mcp](https://github.com/rewire-bio/rdf-kg-mcp).
+- `extracted/<id>`: the pipeline output and whole-corpus SQLite export (`extracted-<id>.sqlite`), read alongside the pinned release by the hosted MCP server at `https://benchmarks.rewirebio.io/mcp/`.
 
 Records are edited only through the store: `npm run records -- add` appends a reviewed batch, `npm run records -- change` records a reviewed edit, and `npm run records -- check` verifies every record against its provenance. See [docs/collection.md](docs/collection.md).
 

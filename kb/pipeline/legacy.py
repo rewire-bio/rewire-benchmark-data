@@ -2,8 +2,8 @@
 
 The modules in kb/experiments, kb/gold, kb/linking and kb/works import each other by bare name and
 put their own folders on sys.path. This file is the one place the pipeline does the same, so the
-rest of kb/pipeline imports normally. Two files share the name run.py (kb/extractor, kb/intake), so
-each wrapped command is loaded from its path under a name of its own.
+rest of kb/pipeline imports normally. Each wrapped module is loaded from its path under a name of
+its own to avoid collisions with stage module names in kb/pipeline/stages/.
 """
 
 from __future__ import annotations

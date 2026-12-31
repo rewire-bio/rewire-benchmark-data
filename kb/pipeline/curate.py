@@ -233,14 +233,26 @@ def defined_in(
 def same_names(
     out: Path, schema: schema_mod.Schema, rows: list[Any], collected: list[dict[str, Any]], same: Same, cap_usd: float
 ) -> list[dict[str, Any]]:
-    """The groups of names that are one entity: `<out>/same-names.json`, kept when it is there (a
-    person may have edited it), else said by one session over the names the rows hold."""
+    """The groups of names that are one entity: `<out>/same-names.json`, kept when it is there and
+    every current entity key was already seen (a person may have edited it), else extended or
+    rebuilt over the names the rows hold."""
+    from kb.pipeline.agent.blocks import squash
+
     path = out / "same-names.json"
-    if path.is_file():
-        return json.loads(path.read_text())
+    seen_path = out / "same-names.seen.json"
     kinds = database.names(schema, rows)
+    current = sorted(
+        {f"{kind}:{squash(n['name'])}" for kind, listed in kinds.items() for n in listed if squash(n["name"])}
+    )
+    if path.is_file():
+        if not seen_path.is_file():
+            return json.loads(path.read_text())
+        prior = set(json.loads(seen_path.read_text()))
+        if set(current) <= prior:
+            return json.loads(path.read_text())
     groups = same(kinds, defined_in(out / "root", collected, kinds), cap_usd) if kinds else []
     path.write_text(json.dumps(groups, indent=1, ensure_ascii=False) + "\n")
+    seen_path.write_text(json.dumps(current, indent=1, ensure_ascii=False) + "\n")
     return groups
 
 
@@ -321,7 +333,7 @@ def graphed(out: Path, schema: schema_mod.Schema, rows: list[Rows], groups: list
 def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive = from_open_sources,
            cap_usd: float = 5.0, workers: int = 1, wanted: str = "",
            propose: Propose = by_the_reader, same: Same = said_by_the_reader,
-           supplements: bool = False, supplement_rows: int = SUPPLEMENT_ROWS,
+           supplements: bool = True, supplement_rows: int = SUPPLEMENT_ROWS,
            figures: bool = False, knowledge: str = "", index: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """The whole path. `run` is the pipeline's own command line (`kb.pipeline.cli.main`). With no
     schema file, one is proposed from the papers and written to `<out>/schema.json` first."""
@@ -343,6 +355,20 @@ def curate(papers: Path, schema_file: Path | None, out: Path, run: Run, archive:
             os.environ["PIPELINE_TABLE_READER"] = prior_reader
 
 
+def _spent_since(root: Path, prior_runs: set[str]) -> float:
+    """Sum spent USD reported by any run reports written under `root` after `prior_runs`."""
+    runs_dir = root / "derived" / "runs"
+    if not runs_dir.is_dir():
+        return 0.0
+    total = 0.0
+    for path in runs_dir.glob("*.json"):
+        if path.name.count(".") != 1 or path.name in prior_runs:
+            continue
+        data = json.loads(path.read_text())
+        total += float(data.get("spent_usd") or 0.0)
+    return total
+
+
 def _curate_inner(
     papers: Path, schema_file: Path | None, out: Path, run: Run, archive: Archive,
     cap_usd: float, workers: int, wanted: str, propose: Propose, same: Same,
@@ -350,13 +376,18 @@ def _curate_inner(
 ) -> dict[str, Any]:  # fmt: skip
     collected = collect(requests(papers), out, archive, supplements)
     root = out / "root"
+    runs_dir = root / "derived" / "runs"
+    prior_runs = {p.name for p in runs_dir.glob("*.json")} if runs_dir.is_dir() else set()
+    remaining = max(0.0, cap_usd)
     if schema_file is None:
-        schema_file = proposed(out, collected, run, wanted, propose, cap_usd)
+        schema_file = proposed(out, collected, run, wanted, propose, remaining)
+        remaining = max(0.0, cap_usd - _spent_since(root, prior_runs))
     schema, sha = schema_mod.load(schema_file)
     if any(p["status"] == "archived" for p in collected):
         run(["run", "--works", str(out / "works.jsonl"), "--objects", str(out / "objects"), "--root", str(root),
              "--all", "--schema", str(schema_file), "--schema-only", "--text", "--workers", str(workers),
-             "--cap-usd", str(cap_usd), *(["--figures"] if figures else [])])  # fmt: skip
+             "--cap-usd", str(remaining), *(["--figures"] if figures else [])])  # fmt: skip
+        remaining = max(0.0, cap_usd - _spent_since(root, prior_runs))
     rows, left = without_listings(database.stored_rows(root, sha), out, supplement_rows)
     if knowledge:  # the session that joins names may ask a knowledge base of papers already read
         from kb.pipeline.agent import knowledge as knowledge_mod
@@ -364,7 +395,7 @@ def _curate_inner(
         asked, alone = knowledge_mod.opened(knowledge, index), same
         same = lambda kinds, defined, cap: alone(kinds, defined, cap, asked)  # type: ignore[call-arg]  # noqa: E731
     try:
-        groups, unjoined = same_names(out, schema, rows, collected, same, cap_usd), ""
+        groups, unjoined = same_names(out, schema, rows, collected, same, remaining), ""
     except Exception as error:  # the rows are read: a naming session that fails must not cost the database
         groups, unjoined = [], f"{type(error).__name__}: {error}"
     held = database.write(schema, rows, out / f"{schema.name}.sqlite", groups)

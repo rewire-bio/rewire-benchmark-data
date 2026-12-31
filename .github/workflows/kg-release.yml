@@ -132,8 +132,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app.outputs.token }}
-          RELEASE_TARGET_SHA: ${{ steps.release.outputs.sha }}
-        # The workflow's own token is refused (HTTP 403) when the release commit's workflow
-        # files differ from main's, which is the usual case for a bundle built later. Publishing
-        # never replaces an asset, so try again as rewire-bot.
-        run: npm run kg:publish || GH_TOKEN="$APP_TOKEN" npm run kg:publish
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        # GitHub's POST /releases refuses to create a tag via target_commitish when workflow files
+        # differ from main unless the token has workflows: write. Create the lightweight tag via
+        # the Git Refs API (contents: write) first, then create the release without --target.
+        run: |
+          tag="kg/$RELEASE_ID"
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha 2>/dev/null); then
+            if [ "$existing" != "$RELEASE_SHA" ]; then
+              echo "::error::Tag $tag already points to $existing, expected $RELEASE_SHA"
+              exit 1
+            fi
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" >/dev/null \
+              || GH_TOKEN="$APP_TOKEN" gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" >/dev/null
+          fi
+          RELEASE_TARGET_SHA="" npm run kg:publish || RELEASE_TARGET_SHA="" GH_TOKEN="$APP_TOKEN" npm run kg:publish

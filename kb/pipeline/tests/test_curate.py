@@ -289,6 +289,7 @@ def test_papers_are_collected_from_open_sources_without_a_model(tmp_path: Path, 
 
 def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkeypatch, capsys) -> None:
     asked: list[bool] = []
+    seen_env: list[tuple[str | None, str | None]] = []
 
     def fake(
         papers, schema, out, run, cap_usd, workers, wanted, supplements, supplement_rows, figures, knowledge, index
@@ -296,19 +297,28 @@ def test_the_command_and_a_run_of_the_schema_stages_alone(tmp_path: Path, monkey
         out.mkdir()
         (out / "report.md").write_text("the report")
         asked.append(supplements or figures or bool(knowledge))
+        seen_env.append((cli.os.environ.get("PIPELINE_ROWS"), cli.os.environ.get("LLM_PROVIDER")))
         return {"rows": int(papers.name == "some.txt")}
 
     monkeypatch.setattr(curate, "curate", fake)
     monkeypatch.delenv("PIPELINE_ROWS", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     args = ["curate", "--schema", "s.json", "--model", "fake:reader"]
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "a")]) == 0
-    assert "the report" in capsys.readouterr().out and cli.os.environ["PIPELINE_ROWS"] == "fake:reader"
+    assert "the report" in capsys.readouterr().out and seen_env[-1] == ("fake:reader", None)
+    assert "PIPELINE_ROWS" not in cli.os.environ
     assert cli.main([*args, "--papers", "none.txt", "--out", str(tmp_path / "b"), "--no-supplements"]) == 1
     assert asked == [True, False]
-    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "c"), "--figures"]) == 0
-    assert asked[-1] and cli.os.environ.pop("LLM_PROVIDER") == "subscription"
-    monkeypatch.delenv("PIPELINE_ROWS")
+    assert asked[-1] and seen_env[-1] == ("fake:reader", None)
+    assert cli.main(["curate", "--schema", "s.json", "--model", "subscription:s", "--papers", "some.txt",
+                     "--out", str(tmp_path / "d"), "--figures"]) == 0  # fmt: skip
+    assert seen_env[-1] == ("subscription:s", "subscription") and "LLM_PROVIDER" not in cli.os.environ
+    monkeypatch.setenv("PIPELINE_ROWS", "preset:reader")
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    assert cli.main([*args, "--papers", "some.txt", "--out", str(tmp_path / "e"), "--figures"]) == 0
+    assert seen_env[-1] == ("preset:reader", "openrouter")
+    assert cli.os.environ["PIPELINE_ROWS"] == "preset:reader" and cli.os.environ["LLM_PROVIDER"] == "openrouter"
 
     made: list[Fake] = []
 

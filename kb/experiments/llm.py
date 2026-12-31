@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -71,6 +72,8 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+_TAG_LOCK = threading.RLock()
+_TAG_LIMIT = 4096
 # Page images rendered on different machines differ in their bytes (fonts, PNG encoder), so an
 # image registered here is keyed by what it shows: its file's sha256, page number and resolution.
 IMAGE_IDS: dict[str, str] = {}
@@ -83,11 +86,19 @@ TEXT_IDS: dict[str, str] = {}
 TEXT_BEFORE: dict[str, list[str]] = {}
 
 
+def _remember(mapping: dict, key: str, value) -> None:
+    """Store a cache-key mapping under lock, bounding memory on long multi-paper runs."""
+    with _TAG_LOCK:
+        mapping[key] = value
+        while len(mapping) > _TAG_LIMIT:
+            mapping.pop(next(iter(mapping)))
+
+
 def named_text(text: str, keyed: str, before: list[str] | None = None) -> dict:
     """A text block whose cache key uses `keyed` (the same text with file names replaced by hashes).
     `before` lists the text under earlier names of the same file."""
-    TEXT_IDS[text] = keyed
-    TEXT_BEFORE[text] = [b for b in before or [] if b != text]
+    _remember(TEXT_IDS, text, keyed)
+    _remember(TEXT_BEFORE, text, [b for b in before or [] if b != text])
     return {"type": "text", "text": text}
 
 
@@ -96,7 +107,9 @@ def earlier_keys(model: str, effort: str, system: str, content: list[dict], sche
     then with each named block under its earlier names."""
     keys = [call_key(model, effort, system, content, schema, repeat, names=False)]
     for i, b in enumerate(content):
-        for text in TEXT_BEFORE.get(b.get("text"), []) if b.get("type") == "text" else []:
+        with _TAG_LOCK:
+            earlier = list(TEXT_BEFORE.get(b.get("text"), [])) if b.get("type") == "text" else []
+        for text in earlier:
             swapped = [*content[:i], {"type": "text", "text": text}, *content[i + 1:]]
             keys.append(call_key(model, effort, system, swapped, schema, repeat, names=False))
     return keys
@@ -104,15 +117,16 @@ def earlier_keys(model: str, effort: str, system: str, content: list[dict], sche
 
 def keyed_content(content: list[dict], names: bool = True) -> list[dict]:
     out = []
-    for b in content:
-        data = b.get("source", {}).get("data") if b.get("type") == "image" else None
-        ident = IMAGE_IDS.get(hashlib.sha256(data.encode()).hexdigest()) if data else None
-        if ident:
-            out.append({"type": "image", "image_id": ident})
-        elif names and b.get("type") == "text" and b["text"] in TEXT_IDS:
-            out.append({"type": "text", "text": TEXT_IDS[b["text"]]})
-        else:
-            out.append(b)
+    with _TAG_LOCK:
+        for b in content:
+            data = b.get("source", {}).get("data") if b.get("type") == "image" else None
+            ident = IMAGE_IDS.get(hashlib.sha256(data.encode()).hexdigest()) if data else None
+            if ident:
+                out.append({"type": "image", "image_id": ident})
+            elif names and b.get("type") == "text" and b["text"] in TEXT_IDS:
+                out.append({"type": "text", "text": TEXT_IDS[b["text"]]})
+            else:
+                out.append(b)
     return out
 
 
@@ -158,6 +172,7 @@ class Session:
             self.calls["local"] = 0
         self.local = None  # tests put their own local model here
         self.subscription = None  # and their own Claude Code sign-in here
+        self._lock = threading.RLock()
 
     def _client(self):
         if self.client is None:
@@ -261,8 +276,9 @@ class Session:
             message = stream.get_final_message()
         usage = {"input_tokens": message.usage.input_tokens, "output_tokens": message.usage.output_tokens}
         cost = cost_usd(model, usage["input_tokens"], usage["output_tokens"])
-        self.spent += cost
-        self.answers_cost += cost
+        with self._lock:
+            self.spent += cost
+            self.answers_cost += cost
         data = None
         if message.stop_reason == "end_turn":
             text = next((b.text for b in message.content if b.type == "text"), None)

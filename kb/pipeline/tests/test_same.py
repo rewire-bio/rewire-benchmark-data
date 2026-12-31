@@ -137,6 +137,32 @@ def test_a_knowledge_base_gives_candidates_and_evidence_through_the_read_api() -
         "Tool A": ["Tool A: printed in 7 papers there; also written tool-a"],
     }
     assert same.known_names(kinds, None) == ({}, {})
+
+    import urllib.error
+
+    class HttpErrBase:
+        def __init__(self, code: int):
+            self.code = code
+            self.calls = 0
+
+        def call(self, operation: str, args: dict) -> dict:
+            self.calls += 1
+            raise urllib.error.HTTPError("http://x", self.code, "err", {}, None)  # type: ignore[arg-type]
+
+    not_found = HttpErrBase(404)
+    assert same.known_names(kinds, not_found) == ({}, {}) and not_found.calls == 4
+    server_err = HttpErrBase(500)
+    assert same.known_names(kinds, server_err) == ({}, {}) and server_err.calls == 1
+
+    class UrlErrBase:
+        calls = 0
+
+        def call(self, operation: str, args: dict) -> dict:
+            self.calls += 1
+            raise urllib.error.URLError("down")
+
+    down = UrlErrBase()
+    assert same.known_names(kinds, down) == ({}, {}) and down.calls == 1
     runner = Asked({"TA": ["Tool A"]})
     assert same.groups(kinds, [], runner, Base())[0]["names"] == ["Tool A", "TA"]
     assert runner.tasks[0].prompt.endswith("- TA: printed in 3 papers there; papers spell it out as Tool A\n"
@@ -214,6 +240,14 @@ def test_a_run_asks_once_which_names_are_one_thing_and_keeps_the_answer(tmp_path
     (out / "same-names.json").write_text("[]")
     again = curate.curate(listed, schema_file, out, run, archive=fetched, same=lambda *a: 1 / 0)
     assert again["entities"] == 4 and "were joined" not in (out / "report.md").read_text()
+    # a legacy same-names.json without a seen sidecar is also kept untouched
+    (out / "same-names.seen.json").unlink()
+    kept_legacy = curate.curate(listed, schema_file, out, run, archive=fetched, same=lambda *a: 1 / 0)
+    assert kept_legacy["entities"] == 4
+    # a seen sidecar missing a newly added entity key triggers re-joining
+    (out / "same-names.seen.json").write_text("[]")
+    rejoined = curate.curate(listed, schema_file, out, run, archive=fetched, same=lambda *a: [GROUP])
+    assert rejoined["entities"] == 3
     # a session that fails costs the joining, not the database, and the next run asks again
     (out / "same-names.json").unlink()
 

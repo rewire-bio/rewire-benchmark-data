@@ -408,14 +408,27 @@ def main(argv: list[str] | None = None) -> int:
         print(trace.render(trace.read(path), args.paper, args.stage, args.full))
         return 0
     if args.command == "curate":
+        prior_rows = os.environ.get("PIPELINE_ROWS")
+        prior_provider = os.environ.get("LLM_PROVIDER")
         os.environ.setdefault("PIPELINE_ROWS", args.model)
-        if args.figures:  # the figure reader takes the same sign-in as the reader of tables
+        provider_prefix = args.model.split(":", 1)[0] if ":" in args.model else ""
+        if args.figures and provider_prefix in ("", "subscription"):
             os.environ.setdefault("LLM_PROVIDER", "subscription")
-        done = curate.curate(
-            args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
-            supplements=args.supplements, supplement_rows=args.supplement_rows, figures=args.figures,
-            knowledge=args.knowledge, index=args.index,
-        )  # fmt: skip
+        try:
+            done = curate.curate(
+                args.papers, args.schema, args.out, main, cap_usd=args.cap_usd, workers=args.workers, wanted=args.want,
+                supplements=args.supplements, supplement_rows=args.supplement_rows, figures=args.figures,
+                knowledge=args.knowledge, index=args.index,
+            )  # fmt: skip
+        finally:
+            if prior_rows is None:
+                os.environ.pop("PIPELINE_ROWS", None)
+            else:
+                os.environ["PIPELINE_ROWS"] = prior_rows
+            if prior_provider is None:
+                os.environ.pop("LLM_PROVIDER", None)
+            else:
+                os.environ["LLM_PROVIDER"] = prior_provider
         print(json.dumps(done, indent=1))
         print((args.out / "report.md").read_text())
         return 0 if done["rows"] else 1

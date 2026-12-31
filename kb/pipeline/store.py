@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +47,7 @@ def slug(work_id: str) -> str:
 class Store:
     def __init__(self, root: Path):
         self.root = Path(root)
+        self._index_lock = threading.Lock()
 
     def folder(self, folder: str, version: str) -> Path:
         return self.root / "derived" / folder / version
@@ -96,8 +99,13 @@ class Store:
             "status": env.status,
             "created_at": env.created_at,
         }
-        with (path.parent / INDEX_FILE).open("a") as fh:
-            fh.write(json.dumps(row, sort_keys=True) + "\n")
+        line = (json.dumps(row, sort_keys=True) + "\n").encode()
+        with self._index_lock:
+            fd = os.open(path.parent / INDEX_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            try:
+                os.write(fd, line)
+            finally:
+                os.close(fd)
         return path
 
     def beside(self, folder: str, version: str, work_id: str, name: str) -> Path:
@@ -137,9 +145,10 @@ class Store:
                     }
                 )
             rows.sort(key=lambda r: (r["created_at"], r["work_id"]))
-            tmp = version / (INDEX_FILE + ".tmp")
-            tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
-            tmp.replace(version / INDEX_FILE)
+            with self._index_lock:
+                tmp = version / (INDEX_FILE + ".tmp")
+                tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+                tmp.replace(version / INDEX_FILE)
             listed += len(rows)
         return listed, left
 
