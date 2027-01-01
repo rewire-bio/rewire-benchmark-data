@@ -1,0 +1,794 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "statements": 2898514,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "e63a6da5006690339ea5a85d7d4c0ee8b90a2e30b7add7a9aafbace843df990f",
+  "links": [
+    {
+      "from": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+      "relation": "family",
+      "to": "discovery-model-esmfold2",
+      "to_name": "ESMFold2",
+      "in": "store",
+      "locator": "https://huggingface.co/biohub/ESMFold2.1-Fast-Cutoff2025 Model Details section uses ESMFold2 as the family name and Model Variants table lists this as a variant"
+    },
+    {
+      "from": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+      "relation": "family",
+      "to": "discovery-model-esmfold2",
+      "to_name": "ESMFold2",
+      "in": "store",
+      "locator": "https://huggingface.co/biohub/ESMFold2.1-Cutoff2025 Model Details section uses ESMFold2 as the family name and Model Variants table lists this as a variant"
+    },
+    {
+      "from": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+      "relation": "family",
+      "to": "discovery-model-esmfold2",
+      "to_name": "ESMFold2",
+      "in": "store",
+      "locator": "https://huggingface.co/biohub/ESMFold2.1-Fast Model Details section uses ESMFold2 as the family name and Model Variants table lists this as a variant"
+    },
+    {
+      "from": "intake-1021-20270101-model-biohub-esmfold2-1",
+      "relation": "family",
+      "to": "discovery-model-esmfold2",
+      "to_name": "ESMFold2",
+      "in": "store",
+      "locator": "https://huggingface.co/biohub/ESMFold2.1 Model Details section uses ESMFold2 as the family name and Model Variants table lists this as a variant"
+    }
+  ],
+  "duplicate_rulings": [
+    {
+      "entity": "biohub/ESMFold2.1-Fast-Cutoff2025",
+      "id": "discovery-model-esmfold2",
+      "label": "ESMFold2",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The 2.1 cards' Updates paragraph and Model Variants table show these are separately released 2.1 checkpoints with retrained confidence heads, not the ESMFold2 family record."
+    },
+    {
+      "entity": "biohub/ESMFold2.1-Cutoff2025",
+      "id": "discovery-model-esmfold2",
+      "label": "ESMFold2",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The 2.1 cards' Updates paragraph and Model Variants table show these are separately released 2.1 checkpoints with retrained confidence heads, not the ESMFold2 family record."
+    },
+    {
+      "entity": "biohub/ESMFold2.1-Fast",
+      "id": "discovery-model-esmfold2",
+      "label": "ESMFold2",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The 2.1 cards' Updates paragraph and Model Variants table show these are separately released 2.1 checkpoints with retrained confidence heads, not the ESMFold2 family record."
+    },
+    {
+      "entity": "biohub/ESMFold2.1",
+      "id": "discovery-model-esmfold2",
+      "label": "ESMFold2",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The 2.1 cards' Updates paragraph and Model Variants table show these are separately released 2.1 checkpoints with retrained confidence heads, not the ESMFold2 family record."
+    }
+  ],
+  "rejected_links": [
+    {
+      "entity": "biohub/ESMFold2.1-Fast-Cutoff2025",
+      "relation": "variant_of",
+      "target": "e3",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "biohub/ESMFold2.1-Fast-Cutoff2025",
+      "relation": "family",
+      "target": "esmfold2-2026-runs-n-poses-method-esmfold2-fast-single-sequence",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "biohub/ESMFold2.1-Cutoff2025",
+      "relation": "variant_of",
+      "target": "e4",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "biohub/ESMFold2.1-Cutoff2025",
+      "relation": "family",
+      "target": "esmfold2-2026-runs-n-poses-method-esmfold2-fast-single-sequence",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "biohub/ESMFold2.1-Fast",
+      "relation": "family",
+      "target": "esmfold2-2026-runs-n-poses-method-esmfold2-fast-single-sequence",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "biohub/ESMFold2.1",
+      "relation": "variant_of",
+      "target": "e2",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "biohub/ESMFold2.1",
+      "relation": "family",
+      "target": "esmfold2-2026-runs-n-poses-method-esmfold2-fast-single-sequence",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "manifest_sha256": "af147445274c5bd45ae952bfa40b0dd44f4d2a096574338b67c622cca3c877a2",
+    "batch_sha256": "e63a6da5006690339ea5a85d7d4c0ee8b90a2e30b7add7a9aafbace843df990f",
+    "added": [
+      {
+        "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+        "kind": "model",
+        "label": "biohub/ESMFold2.1",
+        "links": [
+          {
+            "relation": "family",
+            "target_id": "discovery-model-esmfold2"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "discovery-model-esmfold2",
+            "in": "release",
+            "kind": "model",
+            "label": "ESMFold2",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-metagene-1",
+            "in": "release",
+            "kind": "model",
+            "label": "METAGENE-1",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-chai-1",
+            "in": "release",
+            "kind": "model",
+            "label": "Chai-1",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+        "kind": "model",
+        "label": "biohub/ESMFold2.1-Cutoff2025",
+        "links": [
+          {
+            "relation": "family",
+            "target_id": "discovery-model-esmfold2"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "discovery-model-esmfold2",
+            "in": "release",
+            "kind": "model",
+            "label": "ESMFold2",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-metagene-1",
+            "in": "release",
+            "kind": "model",
+            "label": "METAGENE-1",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-chai-1",
+            "in": "release",
+            "kind": "model",
+            "label": "Chai-1",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+        "kind": "model",
+        "label": "biohub/ESMFold2.1-Fast",
+        "links": [
+          {
+            "relation": "family",
+            "target_id": "discovery-model-esmfold2"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "discovery-model-esmfold2",
+            "in": "release",
+            "kind": "model",
+            "label": "ESMFold2",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-metagene-1",
+            "in": "release",
+            "kind": "model",
+            "label": "METAGENE-1",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-chai-1",
+            "in": "release",
+            "kind": "model",
+            "label": "Chai-1",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+        "kind": "model",
+        "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+        "links": [
+          {
+            "relation": "family",
+            "target_id": "discovery-model-esmfold2"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "discovery-model-esmfold2",
+            "in": "release",
+            "kind": "model",
+            "label": "ESMFold2",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-metagene-1",
+            "in": "release",
+            "kind": "model",
+            "label": "METAGENE-1",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-chai-1",
+            "in": "release",
+            "kind": "model",
+            "label": "Chai-1",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+        "kind": "source",
+        "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-300m",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-300M, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-600m",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-600M, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-6b",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-6B, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+        "kind": "source",
+        "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "evidence-official-6a331ce74fa7d11e0bfe",
+            "in": "release",
+            "kind": "source",
+            "label": "biohub/ESMFold2: config.json",
+            "match": "search"
+          },
+          {
+            "id": "evidence-official-d65bf8ba587b6841e0d9",
+            "in": "release",
+            "kind": "source",
+            "label": "biohub/ESMFold2: README.md",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+        "kind": "source",
+        "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-300m",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-300M, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-600m",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-600M, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-6b",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-6B, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face",
+        "kind": "source",
+        "label": "biohub/ESMFold2.1 · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-300m",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-300M, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-600m",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-600M, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261127-batch8-esm-c-source-hf-api-6b",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for biohub/ESMC-6B, as served on 2026-11-27",
+            "match": "search"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+            "in": "draft",
+            "kind": "model",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast-Cutoff2025 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "biohub/ESMFold2.1-Fast · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
