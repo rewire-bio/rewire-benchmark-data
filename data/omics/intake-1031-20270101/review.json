@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-01T16:22:25Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1031: intake-1031-20270101-benchmark-codar-dna-bench. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "a1fae10e06def71d6e36c23ab1962c7f4f1fe530b7467101876757c9589a05dc",
+    "kg.json": "9deebb10661a0a6a9d66fad4dfd69c26d2be58ca7f96a248184bb4619eeae903"
+  },
+  "source_artifacts": {
+    "intake-1031-20270101-source-2612-44391-codar-dna-bench-systematic-evaluation-of-dna-lang": "4b1a071dcd524b7089a208ccdc2196f89b2a2992dc2303ebc4465bc86f0d0229",
+    "intake-1031-20270101-source-speedai-ai": "ba04f3bf6ed7eb4b344807713dff7d471c870012955dec6abde420ab20aca8a3"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53164722198"
+}

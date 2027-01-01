@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "statements": 2898514,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "a1fae10e06def71d6e36c23ab1962c7f4f1fe530b7467101876757c9589a05dc",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "Codar-DNA-Bench",
+      "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+      "label": "BioML-bench",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "Stored record describes a benchmark of autonomous LLM agents on end-to-end biomedical machine learning and cites the science-machine/biomlbench repository (ground: different_resource). Codar-DNA-Bench tests DNA language models on homologous and repetitive human regions and its only source is arXiv 2612.44391; the two share no address and no name words."
+    }
+  ],
+  "rejected_links": [
+    {
+      "entity": "Codar-DNA-Bench",
+      "relation": "part_of",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "Codar-DNA-Bench",
+      "relation": "evaluates_task",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "Codar-DNA-Bench",
+      "relation": "uses_data",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "manifest_sha256": "af147445274c5bd45ae952bfa40b0dd44f4d2a096574338b67c622cca3c877a2",
+    "batch_sha256": "a1fae10e06def71d6e36c23ab1962c7f4f1fe530b7467101876757c9589a05dc",
+    "added": [
+      {
+        "id": "intake-1031-20270101-benchmark-codar-dna-bench",
+        "kind": "benchmark",
+        "label": "Codar-DNA-Bench",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "BioML-bench",
+            "match": "search"
+          },
+          {
+            "id": "intake-1031-20270101-source-2612-44391-codar-dna-bench-systematic-evaluation-of-dna-lang",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2612.44391] Codar-DNA-Bench: systematic evaluation of DNA language models on homologous and repetitive regions of the human genome",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1031-20270101-source-2612-44391-codar-dna-bench-systematic-evaluation-of-dna-lang",
+        "kind": "source",
+        "label": "[2612.44391] Codar-DNA-Bench: systematic evaluation of DNA language models on homologous and repetitive regions of the human genome",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "model-pages-20261126-batch1-grover-source-zenodo-model",
+            "in": "release",
+            "kind": "source",
+            "label": "Zenodo record 8373117, GROVER pretrained DNA language model of the human genome",
+            "match": "search"
+          },
+          {
+            "id": "evidence-expansion-dart-eval-regulatory-2024-e5aee5b1",
+            "in": "release",
+            "kind": "source",
+            "label": "DART-Eval: A Comprehensive DNA Language Model Evaluation Benchmark on Regulatory DNA",
+            "match": "search"
+          },
+          {
+            "id": "evidence-expansion-p2-evidence-discovery-final-dart-4194b137ba55",
+            "in": "release",
+            "kind": "source",
+            "label": "DART-Eval: A Comprehensive DNA Language Model Evaluation Benchmark on Regulatory DNA",
+            "match": "search"
+          },
+          {
+            "id": "intake-1031-20270101-benchmark-codar-dna-bench",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "Codar-DNA-Bench",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
