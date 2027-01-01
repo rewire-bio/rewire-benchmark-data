@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-01T16:24:41Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1032: intake-1032-20270101-method-pcmdm2. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "79db8cef384a947c14cf5509e412f69b741ea4c9b46156e737509196921798f0",
+    "kg.json": "beb3643da0c3c2f53ed8cd9337cf7ce22351ab7e2685a2be2c079eccc426a67d"
+  },
+  "source_artifacts": {
+    "intake-1032-20270101-source-github-gut-shilab-pcmdm2-github": "4755d8576849b02339dbb3df012fab2467ea1a6014425c381c2e0173c1321711"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53164722198"
+}

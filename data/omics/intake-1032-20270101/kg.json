@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "statements": 2898514,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "79db8cef384a947c14cf5509e412f69b741ea4c9b46156e737509196921798f0",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "manifest_sha256": "af147445274c5bd45ae952bfa40b0dd44f4d2a096574338b67c622cca3c877a2",
+    "batch_sha256": "79db8cef384a947c14cf5509e412f69b741ea4c9b46156e737509196921798f0",
+    "added": [
+      {
+        "id": "intake-1032-20270101-method-pcmdm2",
+        "kind": "method",
+        "label": "PCMDM2",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-1032-20270101-source-github-gut-shilab-pcmdm2-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - GUT-ShiLab/PCMDM2 · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1032-20270101-source-github-gut-shilab-pcmdm2-github",
+        "kind": "source",
+        "label": "GitHub - GUT-ShiLab/PCMDM2 · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-1032-20270101-method-pcmdm2",
+            "in": "draft",
+            "kind": "method",
+            "label": "PCMDM2",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
