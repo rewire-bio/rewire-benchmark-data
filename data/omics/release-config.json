@@ -1,10 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2027-01-01T13:52:58.000Z",
-  "source_revision": "aa5968e16bc1059725ebea30a621f4c59b0ed462",
+  "released_at": "2027-01-01T14:08:03.000Z",
+  "source_revision": "65eace1a39be84bd9f52b4f624b2fd7ef60e2f22",
   "changelog": [
-    "Request permission-workflows: write on rewire-bot app token in release workflows (#1017)",
-    "Say which files with no version in their address rank among a preprint's versions (#1018)",
-    "Add songlab/gpn-star-hg38-m447-25m-top20 from #1019 (#1026)"
+    "Add biohub/ESMFold2.1-Fast-Cutoff2025, biohub/ESMFold2.1-Cutoff2025, biohub/ESMFold2.1-Fast and 1 more from #1021 (#1027)"
   ]
 }
