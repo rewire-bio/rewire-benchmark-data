@@ -1,8 +1,9 @@
 {
   "schema_version": "1.0",
-  "released_at": "2027-01-01T14:08:03.000Z",
-  "source_revision": "65eace1a39be84bd9f52b4f624b2fd7ef60e2f22",
+  "released_at": "2027-01-01T16:43:41.000Z",
+  "source_revision": "9b2ece23829adc35579f81287aabab36b1bbcc94",
   "changelog": [
-    "Add biohub/ESMFold2.1-Fast-Cutoff2025, biohub/ESMFold2.1-Cutoff2025, biohub/ESMFold2.1-Fast and 1 more from #1021 (#1027)"
+    "Add Codar-DNA-Bench from #1031 (#1035)",
+    "Add PCMDM2 from #1032 (#1036)"
   ]
 }
