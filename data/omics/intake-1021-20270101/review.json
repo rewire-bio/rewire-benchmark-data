@@ -7,12 +7,14 @@
   "limitations": [
     "Automated review by the same agent run that drafted the records; an independent review has not happened.",
     "Source bytes were hashed at fetch time but not stored in the archive object store.",
-    "Relationship links were added only where the verification pass found the relation stated in a source; kg.json lists each with its locator."
+    "Relationship links were added only where the verification pass found the relation stated in a source; kg.json lists each with its locator.",
+    "Revised once after the reviewer agent requested changes; revision.json lists each field dropped, reworded or kept with a cited passage, and each ruling on a possible duplicate."
   ],
   "errors": [],
   "files": {
-    "batch.jsonl": "6582c55dec780227b4b1411adaa4f22e981516ff081abfea3e1bf2afcd5af0f3",
-    "kg.json": "5b4118900e53578ab05308e1d5d6159fd6123531993d7177487d7084d43e3a22"
+    "batch.jsonl": "e63a6da5006690339ea5a85d7d4c0ee8b90a2e30b7add7a9aafbace843df990f",
+    "kg.json": "9674245d19f4045b2bbb416b0bddf8c80941bce8cb560991f23f9ba4d4562b12",
+    "revision.json": "d46a7fbf71d0ef7ba7a761ab9af727068ce11feb8153b645f8031a3e9a3134d9"
   },
   "source_artifacts": {
     "intake-1021-20270101-source-biohub-esmfold2-1-fast-cutoff2025-hugging-face": "5653e1d73e413178d691d2dec115fec7fac31a0a410316b5e074ad68a97d0e42",
@@ -21,5 +23,13 @@
     "intake-1021-20270101-source-biohub-esmfold2-1-hugging-face": "3c93ee73fcaf0a827bc86e72fc52f9fbd7c568c1029634ee24a524c39fe9b5c7",
     "intake-1021-20270101-source-entity-sweep-rewire-bio-rewire-benchmark-data-ed6bbef-github": "9a3ca7a359047a53924768360a39d4aa2f273a4ffc4839dd6f838001617a5d3a"
   },
-  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53145322499"
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53145322499",
+  "revision": {
+    "revised_at": "2027-01-01T13:43:19Z",
+    "review_commit": "786a9468fa0e4f726b81075b3b094e2675a54354",
+    "fields": [
+      "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025 access: drop",
+      "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025 access: drop"
+    ]
+  }
 }

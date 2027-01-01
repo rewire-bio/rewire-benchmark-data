@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent when it revised this batch after a review by the reviewer agent. One revision per pull request. A cited passage, a new wording and a ruling on a possible duplicate are the intake agent's claims; the reviewer checks each against the source and the store.",
+  "pull": 1027,
+  "review": {
+    "id": 6583653589,
+    "commit": "786a9468fa0e4f726b81075b3b094e2675a54354",
+    "verdict_from": "marker"
+  },
+  "revised_at": "2027-01-01T13:43:19Z",
+  "model": "claude-sonnet-5-5",
+  "fields": [
+    {
+      "id": "intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025",
+      "field": "access",
+      "verdict": "fail",
+      "problem": "The Biohub Platform API claim is unsupported for the Cutoff2025 variant. The only API example uses esmfold2.1-fast ('standard ESMFold2.1-Fast'), and no page says the Cutoff2025 variants are served by the Biohub Platform API. Drop 'Biohub Platform API' or cite a page that states it. Weights on Hugging Face are supported. Evidence: https://huggingface.co/biohub/ESMFold2.1-Cutoff2025 - Hugging Face weights; API example using esmfold2.1-fast; 'To run ESMFold2 with the Biohub Platform API, visit the Biohub Platform'",
+      "action": "drop",
+      "before": "Weights on Hugging Face; Biohub Platform API",
+      "after": null
+    },
+    {
+      "id": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
+      "field": "access",
+      "verdict": "fail",
+      "problem": "The 'Also via the Biohub Platform API' claim is unsupported. The API example names the standard esmfold2.1-fast, not the Cutoff2025 variant. The Hugging Face weights (transformers and custom_code tags) are supported. Evidence: https://huggingface.co/biohub/ESMFold2.1-Fast-Cutoff2025 - 'Also via the Biohub Platform API'; API example using esmfold2.1-fast; Hugging Face transformers and custom_code tags",
+      "action": "drop",
+      "before": "Weights on Hugging Face (transformers, custom_code); also via the Biohub Platform API",
+      "after": null
+    }
+  ],
+  "derived": [],
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53146417379"
+}

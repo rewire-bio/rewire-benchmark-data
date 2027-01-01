@@ -77,3 +77,10 @@ Each proposed field and whether the verification pass confirmed it. An empty kep
 | claude-haiku-5-5 | 10495 | 3331 | 49452 | 11721 | 0 | 5 | $0.0078 |
 | claude-sonnet-5-5 | 12 | 28005 | 154864 | 5363 | 0 | 4 | $0.1392 |
 | Total | | | | | | | $0.1470 |
+
+## Revision after review
+
+The reviewer agent requested changes (https://github.com/rewire-bio/rewire-benchmark-data/pull/1027#pullrequestreview-6583653589). The intake agent revised the batch once; it changes only the fields the review did not pass, and it does not revise again.
+
+- `intake-1021-20270101-model-biohub-esmfold2-1-cutoff2025` access: dropped the value.
+- `intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025` access: dropped the value.

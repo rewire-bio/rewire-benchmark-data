@@ -25,7 +25,7 @@
       "use_case": "rb:UseCase"
     }
   },
-  "batch_sha256": "6582c55dec780227b4b1411adaa4f22e981516ff081abfea3e1bf2afcd5af0f3",
+  "batch_sha256": "e63a6da5006690339ea5a85d7d4c0ee8b90a2e30b7add7a9aafbace843df990f",
   "links": [
     {
       "from": "intake-1021-20270101-model-biohub-esmfold2-1-fast-cutoff2025",
@@ -142,7 +142,7 @@
   "summary": {
     "release": "2026-12-31-7b5f8cdc82aa",
     "manifest_sha256": "af147445274c5bd45ae952bfa40b0dd44f4d2a096574338b67c622cca3c877a2",
-    "batch_sha256": "6582c55dec780227b4b1411adaa4f22e981516ff081abfea3e1bf2afcd5af0f3",
+    "batch_sha256": "e63a6da5006690339ea5a85d7d4c0ee8b90a2e30b7add7a9aafbace843df990f",
     "added": [
       {
         "id": "intake-1021-20270101-model-biohub-esmfold2-1",
