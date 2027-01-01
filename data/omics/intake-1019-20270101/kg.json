@@ -60,6 +60,33 @@
       "kind": "model",
       "ruling": "distinct",
       "locator": "The store record is the original single-sequence masked DNA language model (GPN). The card says this is not a single-sequence model."
+    },
+    {
+      "entity": "songlab/gpn-star-hg38-m447-25m-top20",
+      "id": "gpn-star-20261116-method-deeprvat-plus-gpn-star",
+      "label": "DeepRVAT with GPN-Star annotations",
+      "kind": "method",
+      "ruling": "distinct",
+      "locator": "Ruled in the revision after review: a different resource. New record: \"alignment-conditioned GPN-Star M447 25M model\". Store record gpn-star-20261116-method-deeprvat-plus-gpn-star (method): \"rare variant association testing\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. The new record is a retrained checkpoint. The store record is a rare-variant association method that uses GPN-Star predictions as annotations. The new record's addresses are the Hugging Face page and the Nature DOI in its citation. The Nature article address is shared, so the script may send this on",
+      "ruled_by": "revision"
+    },
+    {
+      "entity": "songlab/gpn-star-hg38-m447-25m-top20",
+      "id": "rna-fusion-20261009-method-star-fusion",
+      "label": "STAR-Fusion",
+      "kind": "method",
+      "ruling": "distinct",
+      "locator": "Ruled in the revision after review: a different resource. New record: \"validation-best step 145,000 fp32 weights\". Store record rna-fusion-20261009-method-star-fusion (method): \"junction (split) reads and spanning read pairs\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. STAR-Fusion detects fusion transcripts from RNA-seq alignments. The new record is a DNA variant-effect model. The two share only part of a name.",
+      "ruled_by": "revision"
+    },
+    {
+      "entity": "songlab/gpn-star-hg38-m447-25m-top20",
+      "id": "gfm-guides-20261014-gpnmsa-model-gpn-msa",
+      "label": "GPN-MSA",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "Ruled in the revision after review: a different resource. New record: \"top-20% conserved-window training pool\". Store record gfm-guides-20261014-gpnmsa-model-gpn-msa (model): \"human-centred multispecies whole-genome alignment\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. GPN-MSA is a separate model with its own repository and preprint. The new record is a GPN-Star retraining built on the 447-species alignment with a different training window selection. The two records share no address.",
+      "ruled_by": "revision"
     }
   ],
   "rejected_links": [],
