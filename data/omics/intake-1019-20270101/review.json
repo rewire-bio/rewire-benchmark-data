@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-01T13:32:43Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1019: intake-1019-20270101-model-songlab-gpn-star-hg38-m447-25m-top20. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "Relationship links were added only where the verification pass found the relation stated in a source; kg.json lists each with its locator.",
+    "Revised once after the reviewer agent requested changes; revision.json lists each field dropped, reworded or kept with a cited passage, and each ruling on a possible duplicate."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "fb9a14da8aeef8ea3e1d97b67c8a1167b740440c9a22eb0a69fd65f6ea21248b",
+    "kg.json": "74a8d7f7c6ad5ed902ec38b130b709729fbb4f027591d4fdcb5872e61ed5485a",
+    "revision.json": "f7134ad10acb4d7d33d0673cfa8769fc4131bb85cfcaafbca2d1ce5a01c4c6cd"
+  },
+  "source_artifacts": {
+    "intake-1019-20270101-source-songlab-gpn-star-hg38-m447-25m-top20-hugging-face": "36d55a62cfe1c373d116d11ede3f1bebaae39275db435ae752c20a4e9cf61f46",
+    "intake-1019-20270101-source-entity-sweep-rewire-bio-rewire-benchmark-data-ed6bbef-github": "c3d0aa5e6c97ec7c72a05594790b7a52441300592e52f63e64c90d9a7640d495"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53145322499",
+  "revision": {
+    "revised_at": "2027-01-01T13:37:34Z",
+    "review_commit": "19ae23cd1e371afad4f1b516b22dd5e3dc64ea52",
+    "fields": [
+      "intake-1019-20270101-model-songlab-gpn-star-hg38-m447-25m-top20 duplicates: rule"
+    ]
+  }
+}
