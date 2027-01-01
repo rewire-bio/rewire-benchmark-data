@@ -1,0 +1,153 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "statements": 2898514,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "fb9a14da8aeef8ea3e1d97b67c8a1167b740440c9a22eb0a69fd65f6ea21248b",
+  "links": [
+    {
+      "from": "intake-1019-20270101-model-songlab-gpn-star-hg38-m447-25m-top20",
+      "relation": "family",
+      "to": "vep-uc-20261014-model-gpn-star",
+      "to_name": "GPN-Star",
+      "in": "store",
+      "locator": "Hugging Face model card title and opening paragraph (retraining of the alignment-conditioned GPN-Star M447 25M model); Files and provenance section (cites GPN-Star paper, Ye et al., Nature 2026)"
+    }
+  ],
+  "duplicate_rulings": [
+    {
+      "entity": "songlab/gpn-star-hg38-m447-25m-top20",
+      "id": "vep-uc-20261014-model-gpn-star",
+      "label": "GPN-Star",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The store record is the GPN-Star family, covering vertebrate, mammal and primate timescales and five model organisms. The new record is one experimental checkpoint. The card says it does not replace the original published checkpoint."
+    },
+    {
+      "entity": "songlab/gpn-star-hg38-m447-25m-top20",
+      "id": "traitgym-20261116-model-gpn-promoter",
+      "label": "GPN-Promoter",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The store description says it is trained on 512-bp windows at TSS of 434 animal genomes. The new entity is alignment-conditioned GPN-Star on 256-bp conserved windows."
+    },
+    {
+      "entity": "songlab/gpn-star-hg38-m447-25m-top20",
+      "id": "regulatory-variant-20261009-model-gpn",
+      "label": "GPN",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The store record is the original single-sequence masked DNA language model (GPN). The card says this is not a single-sequence model."
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "manifest_sha256": "af147445274c5bd45ae952bfa40b0dd44f4d2a096574338b67c622cca3c877a2",
+    "batch_sha256": "fb9a14da8aeef8ea3e1d97b67c8a1167b740440c9a22eb0a69fd65f6ea21248b",
+    "added": [
+      {
+        "id": "intake-1019-20270101-model-songlab-gpn-star-hg38-m447-25m-top20",
+        "kind": "model",
+        "label": "songlab/gpn-star-hg38-m447-25m-top20",
+        "links": [
+          {
+            "relation": "family",
+            "target_id": "vep-uc-20261014-model-gpn-star"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "vep-uc-20261014-model-gpn-star",
+            "in": "release",
+            "kind": "model",
+            "label": "GPN-Star",
+            "match": "search"
+          },
+          {
+            "id": "traitgym-20261116-model-gpn-promoter",
+            "in": "release",
+            "kind": "model",
+            "label": "GPN-Promoter",
+            "match": "search"
+          },
+          {
+            "id": "regulatory-variant-20261009-model-gpn",
+            "in": "release",
+            "kind": "model",
+            "label": "GPN",
+            "match": "search"
+          },
+          {
+            "id": "intake-1019-20270101-source-songlab-gpn-star-hg38-m447-25m-top20-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "songlab/gpn-star-hg38-m447-25m-top20 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1019-20270101-source-songlab-gpn-star-hg38-m447-25m-top20-hugging-face",
+        "kind": "source",
+        "label": "songlab/gpn-star-hg38-m447-25m-top20 · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "gpn-star-20261116-source-hf-collection",
+            "in": "release",
+            "kind": "source",
+            "label": "songlab/gpn-star Hugging Face collection (API response)",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261126-batch1-gpn-star-source-hf-api",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for songlab/gpn-star-hg38-v100-200m, as served on 2026-11-26",
+            "match": "search"
+          },
+          {
+            "id": "benchmark-pages-20261127-batch2-gpn-star-variant-effect-prediction-benchmarks-ye-et-al-2026-source-hf-collection",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face API record for the songlab/GPN-Star collection",
+            "match": "search"
+          },
+          {
+            "id": "intake-1019-20270101-model-songlab-gpn-star-hg38-m447-25m-top20",
+            "in": "draft",
+            "kind": "model",
+            "label": "songlab/gpn-star-hg38-m447-25m-top20",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
