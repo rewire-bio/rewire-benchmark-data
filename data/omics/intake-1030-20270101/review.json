@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-01T16:19:15Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1030: intake-1030-20270101-model-metaalign. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "4ce8af35c309740af291b6c7e1501f5333cf2e14446419e69166da4657996209",
+    "kg.json": "5f4445c64f0c0a9a38ab2becc480c3cd5627ac025a0ece3c54db9b46c3423d45"
+  },
+  "source_artifacts": {
+    "intake-1030-20270101-source-metaalign-a-multimodal-foundation-model-for-microbiome-repre": "0bf2b9bb27d0af8bd5f56ee8b670fb07e65159f1a2e731ca14b3a628a2169b9f",
+    "intake-1030-20270101-source-www-biorxiv-org-content-10-64898-2026-12-04-771530v1-full-pd": "d526fa6d3116f555705fec7e5a2ec805358d14cf08f98078bed529776a0c9a79",
+    "intake-1030-20270101-source-metaalign-a-multimodal-foundation-model-for-microbiome-repre-2": "18baa3ce4c01f6a2433edd45341872b38d2c4eb68576a04433f5f632c5f832c9"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53164722198"
+}
