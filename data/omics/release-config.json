@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2027-01-02T15:18:21.000Z",
-  "source_revision": "de8b0bc096cd1845fb0fcd4f851d4bdc9c8c604b",
+  "released_at": "2027-01-02T15:33:01.000Z",
+  "source_revision": "b436718bddcec6ed4f14a461422b84caae5d2e2f",
   "changelog": [
-    "Add Plant gLM Evaluation Framework from #1038 (#1042)"
+    "Add Contrastive Robustness for Genome Language Models from #1041 (#1044)"
   ]
 }
