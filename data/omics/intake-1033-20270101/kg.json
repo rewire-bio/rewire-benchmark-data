@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "statements": 2898514,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "3db2accdfe56610afcd62d809cf533d147d63ab21169c5f396cc4a6c2acddb60",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-31-7b5f8cdc82aa",
+    "manifest_sha256": "af147445274c5bd45ae952bfa40b0dd44f4d2a096574338b67c622cca3c877a2",
+    "batch_sha256": "3db2accdfe56610afcd62d809cf533d147d63ab21169c5f396cc4a6c2acddb60",
+    "added": [
+      {
+        "id": "intake-1033-20270101-benchmark-dna-1000",
+        "kind": "benchmark",
+        "label": "DNA-1000",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv",
+            "in": "draft",
+            "kind": "source",
+            "label": "How Do Language Models Generalize from Raw DNA? | bioRxiv",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv-2",
+            "in": "draft",
+            "kind": "source",
+            "label": "How Do Language Models Generalize from Raw DNA? | bioRxiv",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv",
+        "kind": "source",
+        "label": "How Do Language Models Generalize from Raw DNA? | bioRxiv",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-1033-20270101-benchmark-dna-1000",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "DNA-1000",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv-2",
+            "in": "draft",
+            "kind": "source",
+            "label": "How Do Language Models Generalize from Raw DNA? | bioRxiv",
+            "match": "same name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv-2",
+        "kind": "source",
+        "label": "How Do Language Models Generalize from Raw DNA? | bioRxiv",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-1033-20270101-benchmark-dna-1000",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "DNA-1000",
+            "match": "near name"
+          },
+          {
+            "id": "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv",
+            "in": "draft",
+            "kind": "source",
+            "label": "How Do Language Models Generalize from Raw DNA? | bioRxiv",
+            "match": "same name"
+          }
+        ]
+      }
+    ]
+  }
+}

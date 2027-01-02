@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-01T16:27:15Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1033: intake-1033-20270101-benchmark-dna-1000. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "3db2accdfe56610afcd62d809cf533d147d63ab21169c5f396cc4a6c2acddb60",
+    "kg.json": "b1efb755ac2d94fa37033d80d9a8753df12176e98325bd2ffc61230b1e158c58"
+  },
+  "source_artifacts": {
+    "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv": "8caf12b0c38131a363ae859832b49528a3b3f5d5296eab9485cb9e71914fe6f8",
+    "intake-1033-20270101-source-how-do-language-models-generalize-from-raw-dna-biorxiv-2": "45a5c2b21a21d9531e6106d6cc0c6fca2a15c801de0c78e12681dfd1600aaf87"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53164722198"
+}
