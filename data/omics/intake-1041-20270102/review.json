@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-02T15:11:20Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1041: intake-1041-20270102-method-contrastive-robustness-for-genome-language-models. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "15953e264bc1a5152beaa0742d5a8ac093a113ea7caa5066ac266a95532a025d",
+    "kg.json": "095b7638ec8ff8d561fa667b4f9af1f9ce111eaf62a8eb6e798ac1950fa6c483"
+  },
+  "source_artifacts": {
+    "intake-1041-20270102-source-2612-29828v1-contrastive-robustness-for-genome-language-mode": "f9c25e2feb3674f85ff8935c45dd6399e1d5a1dcb890ab33b6bb8e939b264c84",
+    "intake-1041-20270102-source-contrastive-robustness-for-genome-language-models": "99260daad50e011791316418284ca16b01f990f93b219f55d808fdda02a667fc",
+    "intake-1041-20270102-source-arxiv-org-pdf-2409-19788": "24479d7c06ebe3d8140bf914df111b7972091763c3d74e5ef231ac7db6dc410b"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53314367117"
+}

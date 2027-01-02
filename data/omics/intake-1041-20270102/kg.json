@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2027-01-01-498a9f606e8e",
+    "statements": 2898806,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "15953e264bc1a5152beaa0742d5a8ac093a113ea7caa5066ac266a95532a025d",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2027-01-01-498a9f606e8e",
+    "manifest_sha256": "a56f641679688c9a8d9f3a62d0672d2520133f3e4917ed357394031a699a0895",
+    "batch_sha256": "15953e264bc1a5152beaa0742d5a8ac093a113ea7caa5066ac266a95532a025d",
+    "added": [
+      {
+        "id": "intake-1041-20270102-method-contrastive-robustness-for-genome-language-models",
+        "kind": "method",
+        "label": "Contrastive Robustness for Genome Language Models",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-467-20261127-method-few-shot-regulatory-sequence-design-with-a-genomic-language",
+            "in": "release",
+            "kind": "method",
+            "label": "Few-shot regulatory sequence design with a genomic language model",
+            "match": "search"
+          },
+          {
+            "id": "intake-1041-20270102-source-2612-29828v1-contrastive-robustness-for-genome-language-mode",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2612.29828v1] Contrastive Robustness for Genome Language Models",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-1041-20270102-source-2612-29828v1-contrastive-robustness-for-genome-language-mode",
+        "kind": "source",
+        "label": "[2612.29828v1] Contrastive Robustness for Genome Language Models",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-1031-20270101-source-2612-44391-codar-dna-bench-systematic-evaluation-of-dna-lang",
+            "in": "release",
+            "kind": "source",
+            "label": "[2612.44391] Codar-DNA-Bench: systematic evaluation of DNA language models on homologous and repetitive regions of the human genome",
+            "match": "search"
+          },
+          {
+            "id": "gfm2-20261011-you2026-source",
+            "in": "release",
+            "kind": "source",
+            "label": "Benchmarking pre-trained genomic language models for RNA sequence-related predictive applications",
+            "match": "search"
+          },
+          {
+            "id": "expansion-p3-prokbert",
+            "in": "release",
+            "kind": "source",
+            "label": "ProkBERT family: genomic language models for microbiome applications",
+            "match": "search"
+          },
+          {
+            "id": "intake-1041-20270102-method-contrastive-robustness-for-genome-language-models",
+            "in": "draft",
+            "kind": "method",
+            "label": "Contrastive Robustness for Genome Language Models",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
