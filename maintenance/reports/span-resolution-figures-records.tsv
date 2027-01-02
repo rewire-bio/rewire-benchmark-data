@@ -1221,6 +1221,8 @@ intake-1021-20270101-source-biohub-esmfold2-1-fast-hugging-face	6d036e8caa54
 intake-1021-20270101-source-biohub-esmfold2-1-hugging-face	2c307aa212f3
 intake-1031-20270101-source-2612-44391-codar-dna-bench-systematic-evaluation-of-dna-lang	509e7fac67ab
 intake-1032-20270101-source-github-gut-shilab-pcmdm2-github	48a180db312e
+intake-1038-20270102-source-2612-07703-scale-resolved-diagnostics-reveal-the-operational	5749b8801c03
+intake-1038-20270102-source-arxiv-org-pdf-2612-07703	56b5d215ec76
 intake-250-20261119-source-hevo-readme-md-at-eac1314c7272e7ca16e2bb1dcb1a4fb2e362bc12-m	c39c5a8d3b16
 intake-250-20261119-source-huggingface-co-api-models-mulinlab-hevo-base-o	8e835bd80d62
 intake-250-20261119-source-huggingface-co-api-models-mulinlab-hevo-large-o	399049fce688
@@ -58434,6 +58436,7 @@ ea44f796df47	ea44f796df47
 8b1e4ecc3ffe	8b1e4ecc3ffe
 1d90aa936509	1d90aa936509
 ab516052fee1	ab516052fee1
+cd88c2323198	cd88c2323198
 90c44bb94ac2	90c44bb94ac2
 64e8713dedd8	64e8713dedd8
 3976c4b719e1	3976c4b719e1
@@ -58749,6 +58752,7 @@ e1785bf9c1cc	e1785bf9c1cc
 384f67184e05	384f67184e05
 5056c0ab2c84	5056c0ab2c84
 5ab8b860970c	5ab8b860970c
+62fc32007b91	62fc32007b91
 441eeaabfe40	441eeaabfe40
 57b204b2ef0a	57b204b2ef0a
 0f83fa48ec75	0f83fa48ec75
@@ -59276,6 +59280,7 @@ b08c66828e98	b08c66828e98
 cd80949fdbc0	cd80949fdbc0
 b0ecb7d0865c	b0ecb7d0865c
 1ce7d986d65f	1ce7d986d65f
+e08f962917f9	e08f962917f9
 36b200fdadd5	36b200fdadd5
 5c06962c33a4	5c06962c33a4
 6699d11312e1	6699d11312e1
