@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-sonnet-5-5 verified each changed field against the evidence pages; automated, no human review",
+  "reviewed_at": "2027-01-01T13:41:09Z",
+  "scope": "Fields access of lit-otheromics-20261011-pepspecbench-model-prosit, as asked in issue rewire-bio/rewire-benchmark-data#1024 (monthly entity sweep). Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the agent run that made the change; an independent review has not happened.",
+    "The record keeps its earlier review object; this file is the receipt for the changed fields only.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "changes.jsonl": "658eb375af8ac901a9b222f90be75b66cb532907408d3c29b57c756b182f4a08"
+  },
+  "changes": [
+    {
+      "id": "lit-otheromics-20261011-pepspecbench-model-prosit",
+      "base_sha256": "c3ad04488808abef71465e2077d691360dc99844d2ef84fa4b7fd56ea1428da6",
+      "sha256": "af84b8800c8d9fed8cfc176d9b42d13cb726599cc031ab3ebdf9da8ddad6a061",
+      "fields": [
+        "/attributes/source_locator",
+        "/attributes/access"
+      ],
+      "made_by": "rdf-kg-mcp draft_change"
+    }
+  ],
+  "source_artifacts": {},
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53145322499"
+}
