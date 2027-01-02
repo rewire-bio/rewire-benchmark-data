@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-02T15:08:37Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1040: intake-1040-20270102-benchmark-biovirtualcellbench. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "dfef152f9abac967881ff92959c6b67caedada98d3f07ef10db7fac50b08348e",
+    "kg.json": "98d925b49dce1e02ca684ebb89289b24e6ac43ed7bacfc6be6c7685c2c98e4af"
+  },
+  "source_artifacts": {
+    "intake-1040-20270102-source-arxiv-org-pdf-2612-30162": "b9a0c4d7491e1a84ee2b03b600d2bf0dfab6284fedfeee575592d56aa44dc6c1",
+    "intake-1040-20270102-source-human-intelligence-ai-biovirtualcellbench-datasets-at-huggin": "9a35d5fca9c4083f5548b6e7eaf640d15143488d2facb8ce38af2d7c193830d6"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53314367117"
+}
