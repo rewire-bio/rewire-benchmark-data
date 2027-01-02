@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-sonnet-5-5 verified each changed field against the evidence pages; automated, no human review",
+  "reviewed_at": "2027-01-01T13:39:34Z",
+  "scope": "Fields access of hyplm-flash-20261106-model-dplm, as asked in issue rewire-bio/rewire-benchmark-data#1023 (monthly entity sweep). Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the agent run that made the change; an independent review has not happened.",
+    "The record keeps its earlier review object; this file is the receipt for the changed fields only.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "changes.jsonl": "438158ad218abb147dd697ae9bca7337d209ecae933b215186433c45e89792ee"
+  },
+  "changes": [
+    {
+      "id": "hyplm-flash-20261106-model-dplm",
+      "base_sha256": "66f5223330538ae3142a033f1e7d8cc95d99732e662d80b8a202305b921f12f2",
+      "sha256": "e17d25b84c5a695add4c7cbdb8d6d4b949f58497c6d40ab2463b6538577065b1",
+      "fields": [
+        "/attributes/access",
+        "/attributes/source_locator"
+      ],
+      "made_by": "rdf-kg-mcp draft_change"
+    }
+  ],
+  "source_artifacts": {},
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53145322499"
+}
