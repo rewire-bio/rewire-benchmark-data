@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2027-01-02T15:03:33Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #1038: intake-1038-20270102-benchmark-plant-glm-evaluation-framework. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "a145fa079bf068b604e7607acf8f758a9392bf4e22b97912eac6fc03e75ce3a2",
+    "kg.json": "487aaab7640c06f50ea773a3c22def7b5eb78f193150c0d07a699951220e8a66"
+  },
+  "source_artifacts": {
+    "intake-1038-20270102-source-arxiv-org-pdf-2612-07703": "1a81eb014e7b9186dbd42915e23e04361f80d47d9107fa5a03846dc43bbee720",
+    "intake-1038-20270102-source-2612-07703-scale-resolved-diagnostics-reveal-the-operational": "65796142b13263313f5e223c747eb01e415fb6bf4f91f7b43aaee218723da102"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/53314367117"
+}

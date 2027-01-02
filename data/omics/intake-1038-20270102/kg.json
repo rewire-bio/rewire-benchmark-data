@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2027-01-01-498a9f606e8e",
+    "statements": 2898806,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "a145fa079bf068b604e7607acf8f758a9392bf4e22b97912eac6fc03e75ce3a2",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "Plant gLM Evaluation Framework",
+      "id": "agront-2024-plant-genomic-benchmark",
+      "label": "Plant Genomic Benchmark (PGB)",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "different_resource: the store record describes the AgroNT evaluations (Hugging Face dataset with promoter and terminator strength tasks). This entity is a separate protocol applied to GPN, PlantCaduceus and AgroNT, covering SNP scoring, consequence classes, chromatin and GWAS. The sources do not overlap."
+    },
+    {
+      "entity": "Plant gLM Evaluation Framework",
+      "id": "discovery-benchmark-genomic-benchmarks",
+      "label": "Genomic Benchmarks",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "different_resource: the store record is genomic sequence classification (human or worm, enhancers) from the ML-Bioinfo-CEITEC repository. This entity is plant variant scoring and trait association, which the paper does not mention that collection for."
+    }
+  ],
+  "rejected_links": [
+    {
+      "entity": "Plant gLM Evaluation Framework",
+      "relation": "part_of",
+      "target": "uc20260930-benchmark-jores-promoters",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2027-01-01-498a9f606e8e",
+    "manifest_sha256": "a56f641679688c9a8d9f3a62d0672d2520133f3e4917ed357394031a699a0895",
+    "batch_sha256": "a145fa079bf068b604e7607acf8f758a9392bf4e22b97912eac6fc03e75ce3a2",
+    "added": [
+      {
+        "id": "intake-1038-20270102-benchmark-plant-glm-evaluation-framework",
+        "kind": "benchmark",
+        "label": "Plant gLM Evaluation Framework",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-1038-20270102-source-2612-07703-scale-resolved-diagnostics-reveal-the-operational",
+        "kind": "source",
+        "label": "[2612.07703] Scale-Resolved Diagnostics Reveal the Operational Boundaries of Plant Genomic Language Models",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "qa-descriptions-20261010-source-progen2",
+            "in": "release",
+            "kind": "source",
+            "label": "Abstract: ProGen2: Exploring the boundaries of protein language models",
+            "match": "search"
+          },
+          {
+            "id": "genomic-tokenizer-selection-2025",
+            "in": "release",
+            "kind": "source",
+            "label": "The impact of tokenizer selection in genomic language models",
+            "match": "search"
+          },
+          {
+            "id": "expansion-p3-genomic-tokenizer-selection-2025",
+            "in": "release",
+            "kind": "source",
+            "label": "The impact of tokenizer selection in genomic language models",
+            "match": "search"
+          }
+        ]
+      },
+      {
+        "id": "intake-1038-20270102-source-arxiv-org-pdf-2612-07703",
+        "kind": "source",
+        "label": "arxiv.org/pdf/2612.07703",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-642-20261216-source-arxiv-org-pdf-2612-12434",
+            "in": "release",
+            "kind": "source",
+            "label": "arxiv.org/pdf/2612.12434",
+            "match": "search"
+          },
+          {
+            "id": "intake-600-20261208-source-arxiv-org-pdf-2611-40614",
+            "in": "release",
+            "kind": "source",
+            "label": "arxiv.org/pdf/2611.40614",
+            "match": "search"
+          }
+        ]
+      }
+    ]
+  }
+}
